@@ -1,0 +1,37 @@
+CastNow — thứ tự chạy migration lên Supabase (SQL Editor: mỗi file copy toàn bộ → Run).
+
+=== PROJECT MỚI / TRỐNG ===
+Chạy lần lượt theo số trong tên file:
+
+  001_init_tasknow_backend.sql       — bắt buộc: schema + RLS + RPC phone + trigger auth
+  002_seed_demo_data_function.sql    — tuỳ chọn: hàm seed demo CastNow (casting/chụp); cần 2 UUID auth.users
+  003_custom_phone_auth.sql          — bắt buộc: RPC phone chuẩn (pgcrypto extensions)
+  004_marketplace_jobs_flow.sql      — marketplace
+  005_push_and_geo_matching.sql
+  006_profiles_email_and_update_rpc.sql
+  007_avatar_storage_bucket.sql
+  008_app_customer_wallet_read_rpc.sql
+  009_payos_topup.sql
+  010_pgcrypto_search_path_phone_auth.sql
+  011_partner_applications.sql
+  012_customer_tasker_links_promotions.sql
+  013_ensure_phone_auth_rpc.sql      — idempotent: củng cố RPC + notify schema
+  014_ensure_handle_new_user_trigger.sql — idempotent: trigger profiles khi đăng ký Auth
+  015_postgrest_reload_schema.sql        — tuỳ chọn: GRANT RPC + notify pgrst (API nhận hàm mới)
+
+Dashboard: Authentication → Providers → Email → tắt "Confirm email" (dev) nếu dùng fallback Auth trong app.
+
+=== PROJECT ĐÃ CÓ NHƯNG THIẾU RPC / LỖI ĐĂNG KÝ ===
+Chạy lần lượt:
+  010_pgcrypto_search_path_phone_auth.sql   (nếu chưa có)
+  013_ensure_phone_auth_rpc.sql
+  014_ensure_handle_new_user_trigger.sql
+
+Sau đó trong SQL Editor:
+  notify pgrst, 'reload schema';
+  hoặc chạy toàn bộ: 015_postgrest_reload_schema.sql
+
+=== CLI (tuỳ chọn) ===
+  supabase login
+  supabase link --project-ref <ref>
+  supabase db push

@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "CastNow",
+    "slug": "castnow",
+    "scheme": "castnow",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.square.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/images/icon.square.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "bundleIdentifier": "com.castnow",
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.square.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false,
+      "package": "com.castnow"
+    },
+    "web": {
+      "favicon": "./assets/images/icon.square.png"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "CastNow cần truy cập ảnh để đặt ảnh đại diện của bạn.",
+          "cameraPermission": "CastNow cần camera để chụp ảnh đại diện."
+        }
+      ],
+      "expo-web-browser"
+    ]
+  }
+}
