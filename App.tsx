@@ -21,6 +21,8 @@ import {
 } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
+import ForgotPasswordModal from "./src/components/auth/ForgotPasswordModal";
+import PhoneOtpModal from "./src/components/auth/PhoneOtpModal";
 import ThemeLoadingScreen from "./src/components/ThemeLoadingScreen";
 import BottomTabs from "./src/navigation/BottomTabs";
 import WorkerRootStack from "./src/navigation/WorkerRootStack";
@@ -269,6 +271,10 @@ function LoginScreen({
   const [rememberLogin, setRememberLogin] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [loginOtpArmed, setLoginOtpArmed] = useState(false);
+  const [phoneOtpVerifiedForLogin, setPhoneOtpVerifiedForLogin] = useState<string | null>(null);
+  const [showLoginOtpModal, setShowLoginOtpModal] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
 
   const normalizedPhone = useMemo(() => normalizePhone(phone), [phone]);
 
@@ -276,7 +282,17 @@ function LoginScreen({
     return /^0\d{9,10}$/.test(normalizedPhone);
   }, [normalizedPhone]);
 
-  const canSubmit = isValidPhone && password.trim().length >= 6 && !submitting;
+  useEffect(() => {
+    if (phoneOtpVerifiedForLogin != null && normalizedPhone !== phoneOtpVerifiedForLogin) {
+      setPhoneOtpVerifiedForLogin(null);
+    }
+  }, [normalizedPhone, phoneOtpVerifiedForLogin]);
+
+  const canSubmit =
+    isValidPhone &&
+    password.trim().length >= 6 &&
+    !submitting &&
+    (!loginOtpArmed || phoneOtpVerifiedForLogin === normalizedPhone);
 
   const handleLogin = async () => {
     if (!isValidPhone) {
@@ -298,6 +314,8 @@ function LoginScreen({
       }
 
       await setUser(signedInUser as unknown as UserData);
+      setLoginOtpArmed(false);
+      setPhoneOtpVerifiedForLogin(null);
       onBack();
     } catch (error: unknown) {
       Alert.alert("Đăng nhập thất bại", formatErrorMessage(error));
@@ -371,6 +389,12 @@ function LoginScreen({
               {phone.length > 0 && !isValidPhone ? (
                 <Text style={styles.loginErrorText}>Số điện thoại không hợp lệ</Text>
               ) : null}
+              {loginOtpArmed && phoneOtpVerifiedForLogin === normalizedPhone && isValidPhone ? (
+                <Text style={styles.loginOtpOkText}>Đã xác nhận số qua SMS — nhập mật khẩu để đăng nhập.</Text>
+              ) : null}
+              {loginOtpArmed && isValidPhone && phoneOtpVerifiedForLogin !== normalizedPhone ? (
+                <Text style={styles.loginErrorText}>Hoàn tất OTP cho số này trước khi đăng nhập.</Text>
+              ) : null}
             </View>
 
             <View style={styles.loginFieldBlock}>
@@ -418,7 +442,7 @@ function LoginScreen({
                 <Text style={styles.loginRememberText}>Ghi nhớ đăng nhập</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity activeOpacity={0.85}>
+              <TouchableOpacity activeOpacity={0.85} onPress={() => setShowForgotPassword(true)}>
                 <Text style={styles.loginForgotText}>Quên mật khẩu?</Text>
               </TouchableOpacity>
             </View>
@@ -448,7 +472,14 @@ function LoginScreen({
               <View style={styles.loginDividerLine} />
             </View>
 
-            <TouchableOpacity activeOpacity={0.88} style={styles.loginSecondaryBtn}>
+            <TouchableOpacity
+              activeOpacity={0.88}
+              style={styles.loginSecondaryBtn}
+              onPress={() => {
+                setLoginOtpArmed(true);
+                setShowLoginOtpModal(true);
+              }}
+            >
               <View style={styles.loginSecondaryIconWrap}>
                 <Ionicons name="chatbubble-ellipses-outline" size={18} color="#4B3425" />
               </View>
@@ -464,6 +495,23 @@ function LoginScreen({
           </View>
         </ScrollView>
       </View>
+
+      <PhoneOtpModal
+        visible={showLoginOtpModal}
+        title="Xác nhận số điện thoại"
+        initialPhone={phone}
+        onCancel={() => {
+          setShowLoginOtpModal(false);
+          setLoginOtpArmed(false);
+          setPhoneOtpVerifiedForLogin(null);
+        }}
+        onVerified={(p) => {
+          setPhoneOtpVerifiedForLogin(p);
+          setPhone((prev) => (prev.trim().length === 0 ? p : prev));
+          setShowLoginOtpModal(false);
+        }}
+      />
+      <ForgotPasswordModal visible={showForgotPassword} onClose={() => setShowForgotPassword(false)} />
     </View>
   );
 }
@@ -487,6 +535,9 @@ function RegisterScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [registerOtpArmed, setRegisterOtpArmed] = useState(false);
+  const [phoneOtpVerifiedForRegister, setPhoneOtpVerifiedForRegister] = useState<string | null>(null);
+  const [showRegisterOtpModal, setShowRegisterOtpModal] = useState(false);
 
   const normalizedPhone = useMemo(() => normalizePhone(phone), [phone]);
 
@@ -500,13 +551,20 @@ function RegisterScreen({
     return password.length > 0 && confirmPassword.length > 0 && password === confirmPassword;
   }, [password, confirmPassword]);
 
+  useEffect(() => {
+    if (phoneOtpVerifiedForRegister != null && normalizedPhone !== phoneOtpVerifiedForRegister) {
+      setPhoneOtpVerifiedForRegister(null);
+    }
+  }, [normalizedPhone, phoneOtpVerifiedForRegister]);
+
   const canSubmit =
     isValidName &&
     isValidPhone &&
     password.trim().length >= 6 &&
     passwordsMatch &&
     agreeTerms &&
-    !submitting;
+    !submitting &&
+    (!registerOtpArmed || phoneOtpVerifiedForRegister === normalizedPhone);
 
   const handleRegister = async () => {
     if (!isValidName || !isValidPhone || password.trim().length < 6 || !passwordsMatch || !agreeTerms) {
@@ -523,6 +581,8 @@ function RegisterScreen({
       });
 
       await setUser(createdUser as unknown as UserData);
+      setRegisterOtpArmed(false);
+      setPhoneOtpVerifiedForRegister(null);
       Alert.alert(
         "Tạo tài khoản thành công",
         "Chào mừng bạn đến với CastNow — bạn có thể đăng tin tuyển mẫu, xem portfolio và đặt lịch chụp ngay.",
@@ -630,6 +690,12 @@ function RegisterScreen({
 
               {phone.length > 0 && !isValidPhone ? (
                 <Text style={styles.loginErrorText}>Số điện thoại không hợp lệ</Text>
+              ) : null}
+              {registerOtpArmed && phoneOtpVerifiedForRegister === normalizedPhone && isValidPhone ? (
+                <Text style={styles.loginOtpOkText}>Đã xác nhận số qua SMS — có thể tạo tài khoản.</Text>
+              ) : null}
+              {registerOtpArmed && isValidPhone && phoneOtpVerifiedForRegister !== normalizedPhone ? (
+                <Text style={styles.loginErrorText}>Hoàn tất OTP cho số này trước khi đăng ký.</Text>
               ) : null}
             </View>
 
@@ -746,7 +812,14 @@ function RegisterScreen({
               <View style={styles.loginDividerLine} />
             </View>
 
-            <TouchableOpacity activeOpacity={0.88} style={styles.loginSecondaryBtn}>
+            <TouchableOpacity
+              activeOpacity={0.88}
+              style={styles.loginSecondaryBtn}
+              onPress={() => {
+                setRegisterOtpArmed(true);
+                setShowRegisterOtpModal(true);
+              }}
+            >
               <View style={styles.loginSecondaryIconWrap}>
                 <Ionicons name="chatbubble-ellipses-outline" size={18} color="#4B3425" />
               </View>
@@ -762,6 +835,22 @@ function RegisterScreen({
           </View>
         </ScrollView>
       </View>
+
+      <PhoneOtpModal
+        visible={showRegisterOtpModal}
+        title="Xác nhận số điện thoại"
+        initialPhone={phone}
+        onCancel={() => {
+          setShowRegisterOtpModal(false);
+          setRegisterOtpArmed(false);
+          setPhoneOtpVerifiedForRegister(null);
+        }}
+        onVerified={(p) => {
+          setPhoneOtpVerifiedForRegister(p);
+          setPhone((prev) => (prev.trim().length === 0 ? p : prev));
+          setShowRegisterOtpModal(false);
+        }}
+      />
     </View>
   );
 }
@@ -985,6 +1074,12 @@ const styles = StyleSheet.create({
     marginTop: 7,
     fontSize: 12,
     color: "#DC2626",
+  },
+  loginOtpOkText: {
+    marginTop: 8,
+    fontSize: 12,
+    color: "#0D9488",
+    fontWeight: "700",
   },
   registerTermsWrap: {
     marginTop: 2,

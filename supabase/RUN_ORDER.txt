@@ -18,8 +18,15 @@ Chạy lần lượt theo số trong tên file:
   013_ensure_phone_auth_rpc.sql      — idempotent: củng cố RPC + notify schema
   014_ensure_handle_new_user_trigger.sql — idempotent: trigger profiles khi đăng ký Auth
   015_postgrest_reload_schema.sql        — tuỳ chọn: GRANT RPC + notify pgrst (API nhận hàm mới)
+  016_castnow_promotions_copy.sql
+  017_booking_partner_type_partner_registration.sql
+  018_app_service_reset_phone_password.sql — đặt lại mật khẩu app_users (chỉ service_role; gọi qua Edge Function phone-password-reset)
 
 Dashboard: Authentication → Providers → Email → tắt "Confirm email" (dev) nếu dùng fallback Auth trong app.
+
+Đặt lại mật khẩu (app):
+  - Chạy migration 018 trên Supabase.
+  - Deploy Edge Function: supabase/functions/phone-password-reset (Secrets: SMS_API_KEY, SMS_API_BASE_URL, SMS_VERIFY_PATH như API Hostinger; giống biến EXPO_PUBLIC_* phía app).
 
 === PROJECT ĐÃ CÓ NHƯNG THIẾU RPC / LỖI ĐĂNG KÝ ===
 Chạy lần lượt:

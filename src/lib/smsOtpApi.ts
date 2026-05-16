@@ -19,7 +19,7 @@ export function readSmsOtpConfig(): SmsOtpConfig {
 
   return {
     baseUrl: stripTrailingSlash(rawBase.trim() || DEFAULT_BASE_URL),
-    sendPath: (process.env.EXPO_PUBLIC_SMS_SEND_PATH ?? "/api/send-otp").trim() || "/api/send-send-otp",
+    sendPath: (process.env.EXPO_PUBLIC_SMS_SEND_PATH ?? "/api/send-otp").trim() || "/api/send-otp",
     verifyPath: (process.env.EXPO_PUBLIC_SMS_VERIFY_PATH ?? "/api/verify-otp").trim() || "/api/verify-otp",
     apiKey: (process.env.EXPO_PUBLIC_SMS_API_KEY ?? "").trim(),
     timeoutMs,
