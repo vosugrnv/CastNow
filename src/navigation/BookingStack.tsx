@@ -10,7 +10,7 @@ import { ScheduleSelectScreen } from "../screens/booking/ScheduleSelectScreen";
 import { WorkerListScreen } from "../screens/booking/WorkerListScreen";
 import { bookingTheme } from "../theme/bookingTheme";
 import type { BookingFlowSelection } from "./HomeStack";
-import type { AddressItem } from "../data/bookingMock";
+import type { AddressItem } from "../types/bookingAddress";
 
 export type BookingStackParamList = {
   AddressSelect: { selectedService?: BookingFlowSelection; newAddress?: AddressItem } | undefined;

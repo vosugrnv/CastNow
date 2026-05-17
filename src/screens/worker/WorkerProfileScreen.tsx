@@ -194,7 +194,7 @@ export default function WorkerProfileScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.switchBannerTitle}>Chuyển về App Khách</Text>
               <Text style={styles.switchBannerSub}>
-                Đặt casting, nhắn tin với người đăng tuyển, tích điểm tPoints
+                Đặt casting, nhắn tin với người đăng tuyển, tích điểm cPoints
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#FFFFFF" />

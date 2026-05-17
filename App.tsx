@@ -23,6 +23,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
 import ForgotPasswordModal from "./src/components/auth/ForgotPasswordModal";
 import PhoneOtpModal from "./src/components/auth/PhoneOtpModal";
+import CastNowLogo from "./src/components/CastNowLogo";
 import ThemeLoadingScreen from "./src/components/ThemeLoadingScreen";
 import BottomTabs from "./src/navigation/BottomTabs";
 import WorkerRootStack from "./src/navigation/WorkerRootStack";
@@ -59,7 +60,8 @@ const theme = {
 
 const { width } = Dimensions.get("window");
 
-const ONBOARDING_DONE_KEY = "castnow_onboarding_done_v1";
+/** Tăng version khi đổi onboarding — buộc xem lại slide giới thiệu. */
+const ONBOARDING_DONE_KEY = "castnow_onboarding_done_v2";
 
 const onboardingSlides: OnboardingSlide[] = [
   {
@@ -222,8 +224,17 @@ function OnboardingScreen({ onFinish }: { onFinish: () => Promise<void> }) {
         {onboardingSlides.map((slide) => (
           <View key={slide.key} style={[styles.slidePage, { width }]}>
             <View style={styles.illustrationWrap}>
-              <View style={styles.illustrationCircle} />
-              <Text style={styles.illustrationEmoji}>{slide.icon}</Text>
+              {slide.key === "simple" ? (
+                <>
+                  <View style={styles.illustrationCircle} />
+                  <CastNowLogo size={268} />
+                </>
+              ) : (
+                <>
+                  <View style={styles.illustrationCircle} />
+                  <Text style={styles.illustrationEmoji}>{slide.icon}</Text>
+                </>
+              )}
             </View>
             <Text style={styles.slideTitle}>{slide.title}</Text>
             <Text style={styles.slideDescription}>{slide.description}</Text>
@@ -870,16 +881,16 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   illustrationWrap: {
-    width: 220,
-    height: 220,
+    width: 280,
+    height: 280,
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
   },
   illustrationCircle: {
-    width: 220,
-    height: 220,
-    borderRadius: 110,
+    width: 280,
+    height: 280,
+    borderRadius: 140,
     backgroundColor: "#EEF2FF",
     position: "absolute",
   },

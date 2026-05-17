@@ -57,20 +57,20 @@ const TIER_POINTS_THRESHOLD: Record<TierKey, number> = {
 
 const BENEFITS: Record<TierKey, string[]> = {
   member: [
-    "Dùng điểm tPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
+    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
   ],
   silver: [
-    "Dùng điểm tPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
+    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
     "Được hưởng hệ số ưu đãi nhân 1.1.",
     "Được hưởng những ưu đãi đặc biệt riêng của thành viên hạng \"Bạc\".",
   ],
   gold: [
-    "Dùng điểm tPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
+    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
     "Được hưởng hệ số ưu đãi nhân 1.2.",
     "Được hưởng những ưu đãi đặc biệt riêng của thành viên hạng \"Vàng\".",
   ],
   platinum: [
-    "Dùng điểm tPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
+    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
     "Được hưởng hệ số ưu đãi nhân 1.4.",
     "Được hưởng những ưu đãi đặc biệt riêng của thành viên hạng \"Bạch kim\".",
     "Ưu tiên khi đặt lịch trên ứng dụng.",
@@ -170,7 +170,7 @@ export default function MemberInfoScreen() {
             <View style={styles.pointsRow}>
               <MaterialCommunityIcons name="medal-outline" size={24} color="#C9A227" />
               <Text style={styles.pointsText}>
-                {MOCK_POINTS} <Text style={styles.pointsUnit}>tPoint</Text>
+                {MOCK_POINTS} <Text style={styles.pointsUnit}>cPoint</Text>
               </Text>
             </View>
 
@@ -187,7 +187,7 @@ export default function MemberInfoScreen() {
 
             {progressInfo ? (
               <Text style={styles.progressHint}>
-                Tích lũy thêm {progressInfo.need} tPoint để thăng hạng {progressInfo.nextLabel}
+                Tích lũy thêm {progressInfo.need} cPoint để thăng hạng {progressInfo.nextLabel}
               </Text>
             ) : (
               <Text style={styles.progressHint}>Bạn đang ở hạng cao nhất. Cảm ơn bạn đã đồng hành cùng CastNow!</Text>
@@ -203,12 +203,12 @@ export default function MemberInfoScreen() {
           />
           <QuickAction
             icon={<MaterialCommunityIcons name="history" size={22} color={C.orange} />}
-            label="Lịch sử tPoints"
+            label="Lịch sử cPoints"
             onPress={comingSoon}
           />
           <QuickAction
             icon={<MaterialCommunityIcons name="help-circle-outline" size={22} color={C.orange} />}
-            label={'Làm thế nào để tích điểm\ntPoints'}
+            label={'Làm thế nào để tích điểm\ncPoints'}
             onPress={comingSoon}
           />
         </View>

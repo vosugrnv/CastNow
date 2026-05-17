@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -13,10 +14,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
+import { loadPersistedBookingAddresses, pickDefaultAddressId } from "../../lib/bookingAddresses";
+import { tryCurrentLocationAddress } from "../../lib/currentLocationAddress";
 import { composeBookingDetailsNote, marketplaceJobDisplayTitle, type BookingProviderType } from "../../lib/bookingTitles";
 import { useMarketplace } from "../../contexts/MarketplaceContext";
 import { useUser } from "../../contexts/UserContext";
-import { addresses, estimateBudgetFromServicePriceFrom, services, type AddressItem } from "../../data/bookingMock";
+import { estimateBudgetFromServicePriceFrom, services } from "../../data/bookingMock";
+import type { AddressItem } from "../../types/bookingAddress";
 import { BookingStackParamList } from "../../navigation/BookingStack";
 import { bookingShadow, bookingTheme } from "../../theme/bookingTheme";
 
@@ -24,9 +28,26 @@ type Props = NativeStackScreenProps<BookingStackParamList, "AddressSelect">;
 
 const hourOptions = ["05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18"];
 const minuteOptions = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function initialScheduleParts() {
+  const now = new Date();
+  const roundedMinute = Math.min(55, Math.round(now.getMinutes() / 5) * 5);
+  return {
+    day: pad2(now.getDate()),
+    month: pad2(now.getMonth() + 1),
+    year: String(now.getFullYear()),
+    hour: pad2(now.getHours()),
+    minute: pad2(roundedMinute),
+  };
+}
+
+const initSchedule = initialScheduleParts();
 const dayOptions = Array.from({ length: 31 }, (_, index) => String(index + 1).padStart(2, "0"));
 const monthOptions = Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, "0"));
-const yearOptions = ["2026", "2027", "2028"];
+const yearOptions = [initSchedule.year, String(Number(initSchedule.year) + 1), String(Number(initSchedule.year) + 2)];
 const WHEEL_ITEM_HEIGHT = 38;
 const WHEEL_GAP = 8;
 const WHEEL_STEP = WHEEL_ITEM_HEIGHT + WHEEL_GAP;
@@ -42,19 +63,21 @@ export function AddressSelectScreen({ navigation, route }: Props) {
   const hourScrollRef = useRef<ScrollView | null>(null);
   const minuteScrollRef = useRef<ScrollView | null>(null);
   const handledAddressIdRef = useRef<string | null>(null);
-  const [addressList, setAddressList] = useState<AddressItem[]>(addresses);
-  const [selectedAddressId, setSelectedAddressId] = useState(addresses[0]?.id ?? "");
-  const [selectedDay, setSelectedDay] = useState("16");
-  const [selectedMonth, setSelectedMonth] = useState("04");
-  const [selectedYear, setSelectedYear] = useState("2026");
-  const [tempDay, setTempDay] = useState("16");
-  const [tempMonth, setTempMonth] = useState("04");
-  const [tempYear, setTempYear] = useState("2026");
+  const [addressList, setAddressList] = useState<AddressItem[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState("");
+  const [addressesLoading, setAddressesLoading] = useState(true);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [selectedDay, setSelectedDay] = useState(initSchedule.day);
+  const [selectedMonth, setSelectedMonth] = useState(initSchedule.month);
+  const [selectedYear, setSelectedYear] = useState(initSchedule.year);
+  const [tempDay, setTempDay] = useState(initSchedule.day);
+  const [tempMonth, setTempMonth] = useState(initSchedule.month);
+  const [tempYear, setTempYear] = useState(initSchedule.year);
   const [isDatePickerVisible, setIsDatePickerVisible] = useState(false);
-  const [selectedHour, setSelectedHour] = useState("06");
-  const [selectedMinute, setSelectedMinute] = useState("00");
-  const [tempHour, setTempHour] = useState("06");
-  const [tempMinute, setTempMinute] = useState("00");
+  const [selectedHour, setSelectedHour] = useState(initSchedule.hour);
+  const [selectedMinute, setSelectedMinute] = useState(initSchedule.minute);
+  const [tempHour, setTempHour] = useState(initSchedule.hour);
+  const [tempMinute, setTempMinute] = useState(initSchedule.minute);
   const [isTimePickerVisible, setIsTimePickerVisible] = useState(false);
   const [providerKind, setProviderKind] = useState<BookingProviderType>("model");
   const [modelCount, setModelCount] = useState("");
@@ -132,6 +155,42 @@ export function AddressSelectScreen({ navigation, route }: Props) {
     };
 
   useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      setAddressesLoading(true);
+      const persisted = await loadPersistedBookingAddresses(user?.authUid);
+      if (cancelled) return;
+
+      if (persisted.length > 0) {
+        setAddressList(persisted);
+        setSelectedAddressId(pickDefaultAddressId(persisted));
+        setAddressesLoading(false);
+        return;
+      }
+
+      const geo = await tryCurrentLocationAddress({
+        contactName: user?.displayName,
+        phone: user?.phoneNumber,
+      });
+      if (cancelled) return;
+
+      if (geo) {
+        setAddressList([geo]);
+        setSelectedAddressId(geo.id);
+      } else {
+        setAddressList([]);
+        setSelectedAddressId("");
+      }
+      setAddressesLoading(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.authUid, user?.displayName, user?.phoneNumber]);
+
+  useEffect(() => {
     const newAddress = route.params?.newAddress;
 
     if (!newAddress || handledAddressIdRef.current === newAddress.id) {
@@ -140,14 +199,38 @@ export function AddressSelectScreen({ navigation, route }: Props) {
 
     handledAddressIdRef.current = newAddress.id;
     setAddressList((current) => {
-      if (current.some((item) => item.id === newAddress.id)) {
-        return current;
+      const withoutGeo = current.filter((item) => !item.fromCurrentLocation);
+      if (withoutGeo.some((item) => item.id === newAddress.id)) {
+        return withoutGeo;
       }
-
-      return [...current, newAddress];
+      return [...withoutGeo, newAddress];
     });
     setSelectedAddressId(newAddress.id);
   }, [route.params?.newAddress]);
+
+  const handleUseCurrentLocation = async () => {
+    setLocationLoading(true);
+    try {
+      const geo = await tryCurrentLocationAddress({
+        contactName: user?.displayName,
+        phone: user?.phoneNumber,
+      });
+      if (!geo) {
+        Alert.alert(
+          "Không lấy được vị trí",
+          "Hãy bật định vị cho CastNow trong Cài đặt thiết bị, hoặc thêm địa chỉ thủ công.",
+        );
+        return;
+      }
+      setAddressList((current) => {
+        const savedOnly = current.filter((item) => !item.fromCurrentLocation);
+        return [geo, ...savedOnly];
+      });
+      setSelectedAddressId(geo.id);
+    } finally {
+      setLocationLoading(false);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -196,6 +279,22 @@ export function AddressSelectScreen({ navigation, route }: Props) {
 
         <Text style={styles.blockTitle}>Địa điểm đã lưu</Text>
 
+        {addressesLoading ? (
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={bookingTheme.colors.primary} />
+            <Text style={styles.loadingText}>Đang tải địa chỉ...</Text>
+          </View>
+        ) : null}
+
+        {!addressesLoading && addressList.length === 0 ? (
+          <View style={styles.emptyAddressCard}>
+            <Text style={styles.emptyAddressTitle}>Chưa có địa chỉ</Text>
+            <Text style={styles.emptyAddressBody}>
+              Thêm địa chỉ mới hoặc chọn «Dùng vị trí hiện tại» bên dưới.
+            </Text>
+          </View>
+        ) : null}
+
         {addressList.map((item) => (
           <Pressable
             key={item.id}
@@ -215,7 +314,11 @@ export function AddressSelectScreen({ navigation, route }: Props) {
               <View style={{ flex: 1 }}>
                 <View style={styles.labelRow}>
                   <Text style={styles.addressLabel}>{item.label}</Text>
-                  {item.isDefault ? (
+                  {item.fromCurrentLocation ? (
+                    <View style={styles.geoBadge}>
+                      <Text style={styles.geoBadgeText}>GPS</Text>
+                    </View>
+                  ) : item.isDefault ? (
                     <View style={styles.defaultBadge}>
                       <Text style={styles.defaultBadgeText}>Mặc định</Text>
                     </View>
@@ -228,6 +331,19 @@ export function AddressSelectScreen({ navigation, route }: Props) {
             </View>
           </Pressable>
         ))}
+
+        <Pressable
+          style={[styles.useLocationBtn, locationLoading && styles.useLocationBtnDisabled]}
+          disabled={locationLoading}
+          onPress={handleUseCurrentLocation}
+        >
+          {locationLoading ? (
+            <ActivityIndicator size="small" color={bookingTheme.colors.primary} />
+          ) : (
+            <Ionicons name="locate-outline" size={18} color={bookingTheme.colors.primary} />
+          )}
+          <Text style={styles.useLocationText}>Dùng vị trí hiện tại</Text>
+        </Pressable>
 
         <Pressable style={styles.addAddressBtn} onPress={() => navigation.navigate("AddAddress")}>
           <Ionicons name="add" size={18} color={bookingTheme.colors.success} />
@@ -721,6 +837,68 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: bookingTheme.colors.textSecondary,
+  },
+  loadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+  },
+  loadingText: {
+    color: bookingTheme.colors.textSecondary,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  emptyAddressCard: {
+    backgroundColor: bookingTheme.colors.surface,
+    borderRadius: bookingTheme.radius.lg,
+    padding: bookingTheme.spacing.md,
+    marginBottom: 8,
+    ...bookingShadow,
+  },
+  emptyAddressTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: bookingTheme.colors.text,
+    marginBottom: 6,
+  },
+  emptyAddressBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: bookingTheme.colors.textSecondary,
+    fontWeight: "500",
+  },
+  geoBadge: {
+    backgroundColor: "#DBEAFE",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  geoBadgeText: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: "#1D4ED8",
+  },
+  useLocationBtn: {
+    marginTop: 8,
+    borderRadius: bookingTheme.radius.pill,
+    borderWidth: 1.5,
+    borderColor: bookingTheme.colors.primary,
+    paddingVertical: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 8,
+    backgroundColor: "#EEF2FF",
+  },
+  useLocationBtnDisabled: {
+    opacity: 0.7,
+  },
+  useLocationText: {
+    color: bookingTheme.colors.primary,
+    fontWeight: "800",
+    fontSize: 14,
   },
   addAddressBtn: {
     marginTop: 8,

@@ -5,29 +5,39 @@
     "scheme": "castnow",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.square.png",
+    "icon": "./assets/images/castnow-onboarding-logo.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/images/icon.square.png",
+      "image": "./assets/images/castnow-onboarding-logo.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#EEF2FF"
     },
     "ios": {
       "bundleIdentifier": "com.castnow",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "CFBundleDisplayName": "CastNow",
+        "NSLocationWhenInUseUsageDescription": "CastNow cần vị trí của bạn để gợi ý địa điểm chụp gần và điền nhanh địa chỉ khi đặt lịch. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "CastNow cần vị trí của bạn để gợi ý địa điểm chụp gần và điền nhanh địa chỉ khi đặt lịch."
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/icon.square.png",
-        "backgroundColor": "#ffffff"
+        "foregroundImage": "./assets/images/castnow-onboarding-logo.png",
+        "backgroundColor": "#EEF2FF"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "package": "com.castnow"
+      "package": "com.castnow",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
-      "favicon": "./assets/images/icon.square.png"
+      "favicon": "./assets/images/castnow-onboarding-logo.png"
     },
     "plugins": [
       [
@@ -37,7 +47,20 @@
           "cameraPermission": "CastNow cần camera để chụp ảnh đại diện."
         }
       ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "CastNow cần vị trí của bạn để gợi ý địa điểm chụp gần và điền nhanh địa chỉ khi đặt lịch. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
+          "locationAlwaysAndWhenInUsePermission": "CastNow cần vị trí của bạn để gợi ý địa điểm chụp gần và điền nhanh địa chỉ khi đặt lịch."
+        }
+      ],
       "expo-web-browser"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "187eaf3c-3c6f-4fd2-81be-54ca2d83d931"
+      }
+    },
+    "owner": "thienkhong21"
   }
 }

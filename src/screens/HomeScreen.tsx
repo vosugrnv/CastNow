@@ -19,7 +19,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import CastNowServiceTile from "../components/CastNowServiceTile";
 import WorkerModeSwitchButton from "../components/WorkerModeSwitchButton";
-import { emulatorPerformanceModeActive } from "../lib/runtimeTargets";
+import {
+  CASTNOW_HOME_PROMO_IMAGES,
+  CASTNOW_HOME_REWARD_IMAGES,
+} from "../constants/castnowHomeImages";
 import { castnowCustomer } from "../theme/customerTheme";
 import { useFavoriteServices } from "../contexts/FavoriteServicesContext";
 import { useUser } from "../contexts/UserContext";
@@ -37,7 +40,7 @@ type RewardItem = {
   partner: string;
   title: string;
   subtitle: string;
-  image: string;
+  imageUri: string;
 };
 
 type PromoSlide = {
@@ -48,13 +51,11 @@ type PromoSlide = {
   image?: string;
   /** Ảnh bundle trong app — ưu tiên khi có. */
   imageLocal?: ImageSourcePropType;
-  /** Gradient phủ ảnh — mặc định tối dưới; slide tPoints dùng ngang để lộ ảnh bên phải. */
+  /** Gradient phủ ảnh — mặc định tối dưới; slide cPoints dùng ngang để lộ ảnh bên phải. */
   overlayColors?: readonly [string, string, ...string[]];
   overlayStart?: { x: number; y: number };
   overlayEnd?: { x: number; y: number };
 };
-
-const PROMO_TPOINTS_IMAGE = require("@assets/images/promo-reward-banner.png");
 
 const SCREEN_W = Dimensions.get("window").width;
 
@@ -63,21 +64,19 @@ const promoSlides: PromoSlide[] = [
     id: "p1",
     tag: "CASTNOW",
     headline: "Tìm casting – nhận booking – xây dựng portfolio",
-    image:
-      "https://images.unsplash.com/photo-1519741497674-611481863552?q=80&w=800&auto=format&fit=crop",
+    image: CASTNOW_HOME_PROMO_IMAGES.casting,
   },
   {
     id: "p2",
     tag: "LOOKBOOK & SỰ KIỆN",
     headline: "Chụp lookbook, sản phẩm, sự kiện — chọn đúng ekip cho brief của bạn",
-    image:
-      "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?q=80&w=800&auto=format&fit=crop",
+    image: CASTNOW_HOME_PROMO_IMAGES.lookbook,
   },
   {
     id: "p3",
     tag: "ƯU ĐÃI",
-    headline: "Tích tPoints — đổi quà cùng đối tác CastNow",
-    imageLocal: PROMO_TPOINTS_IMAGE,
+    headline: "Tích cPoints — đổi quà cùng đối tác CastNow",
+    image: CASTNOW_HOME_PROMO_IMAGES.cPoints,
     overlayColors: ["rgba(15,23,42,0.82)", "rgba(15,23,42,0.35)", "transparent"],
     overlayStart: { x: 0, y: 0.5 },
     overlayEnd: { x: 1, y: 0.5 },
@@ -90,24 +89,21 @@ const rewards: RewardItem[] = [
     partner: "Đối tác ẩm thực",
     title: "Voucher 30.000đ",
     subtitle: "Ưu đãi đồ uống & đồ ăn",
-    image:
-      "https://images.unsplash.com/photo-1519821172141-b5d8d1f79cbb?q=80&w=600&auto=format&fit=crop",
+    imageUri: CASTNOW_HOME_REWARD_IMAGES.foodPartner,
   },
   {
     id: "2",
     partner: "Nhà hàng đối tác",
     title: "Voucher 25.000đ",
     subtitle: "Giảm trực tiếp trên hóa đơn",
-    image:
-      "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?q=80&w=600&auto=format&fit=crop",
+    imageUri: CASTNOW_HOME_REWARD_IMAGES.restaurant,
   },
   {
     id: "3",
     partner: "Fast food",
     title: "Voucher 50.000đ",
     subtitle: "Combo gia đình cuối tuần",
-    image:
-      "https://images.unsplash.com/photo-1561758033-d89a9ad46330?q=80&w=600&auto=format&fit=crop",
+    imageUri: CASTNOW_HOME_REWARD_IMAGES.dining,
   },
 ];
 
@@ -210,7 +206,7 @@ function WalletPointsSummary({
     <View style={[styles.summaryCard, cardShadow]}>
       <TouchableOpacity style={styles.summaryHalf} activeOpacity={0.88} onPress={onWalletPress}>
         <View style={styles.summaryCoinWrap}>
-          <Text style={styles.summaryCoinLetter}>t</Text>
+          <Text style={styles.summaryCoinLetter}>c</Text>
         </View>
         <View style={styles.summaryHalfSpacer} />
         <Text style={styles.summaryValue}>{balanceLabel}</Text>
@@ -229,14 +225,7 @@ function WalletPointsSummary({
   );
 }
 
-function PromoCarousel({
-  onPromoPress,
-  reduceNetworkImages,
-}: {
-  onPromoPress: () => void;
-  /** Trên emulator: tránh Fetch + decode Fresco chồng nhiều URL lớn. */
-  reduceNetworkImages: boolean;
-}) {
+function PromoCarousel({ onPromoPress }: { onPromoPress: () => void }) {
   const slideW = SCREEN_W - 36;
   const snap = slideW + 12;
 
@@ -258,55 +247,27 @@ function PromoCarousel({
           style={[styles.promoCard, { width: slideW }]}
           onPress={onPromoPress}
         >
-          {reduceNetworkImages && !slide.imageLocal && slide.image ? (
+          <ImageBackground
+            source={slide.imageLocal ?? { uri: slide.image! }}
+            style={styles.promoImage}
+            imageStyle={styles.promoImageRadius}
+            resizeMode="cover"
+          >
             <LinearGradient
-              colors={["#3730a3", "#6366f1", "#a5b4fc"]}
-              start={{ x: 0.1, y: 0.2 }}
-              end={{ x: 0.9, y: 0.95 }}
-              style={[styles.promoImage, styles.promoImageRadius]}
+              colors={slide.overlayColors ?? (["rgba(0,0,0,0.05)", "rgba(0,0,0,0.55)"] as const)}
+              style={styles.promoOverlay}
+              start={slide.overlayStart ?? { x: 0.5, y: 0 }}
+              end={slide.overlayEnd ?? { x: 0.5, y: 1 }}
             >
-              <LinearGradient
-                colors={
-                  slide.overlayColors ?? (["rgba(0,0,0,0.05)", "rgba(0,0,0,0.55)"] as const)
-                }
-                style={styles.promoOverlay}
-                start={slide.overlayStart ?? { x: 0.5, y: 0 }}
-                end={slide.overlayEnd ?? { x: 0.5, y: 1 }}
-              >
-                <View style={styles.promoTag}>
-                  <Text style={styles.promoTagText}>{slide.tag}</Text>
-                </View>
-                <Text style={styles.promoHeadline}>{slide.headline}</Text>
-                <View style={styles.promoCta}>
-                  <Text style={styles.promoCtaText}>Đăng ký ngay</Text>
-                </View>
-              </LinearGradient>
+              <View style={styles.promoTag}>
+                <Text style={styles.promoTagText}>{slide.tag}</Text>
+              </View>
+              <Text style={styles.promoHeadline}>{slide.headline}</Text>
+              <View style={styles.promoCta}>
+                <Text style={styles.promoCtaText}>Đăng ký ngay</Text>
+              </View>
             </LinearGradient>
-          ) : (
-            <ImageBackground
-              source={slide.imageLocal ?? { uri: slide.image! }}
-              style={styles.promoImage}
-              imageStyle={styles.promoImageRadius}
-              resizeMode="cover"
-            >
-              <LinearGradient
-                colors={
-                  slide.overlayColors ?? (["rgba(0,0,0,0.05)", "rgba(0,0,0,0.55)"] as const)
-                }
-                style={styles.promoOverlay}
-                start={slide.overlayStart ?? { x: 0.5, y: 0 }}
-                end={slide.overlayEnd ?? { x: 0.5, y: 1 }}
-              >
-                <View style={styles.promoTag}>
-                  <Text style={styles.promoTagText}>{slide.tag}</Text>
-                </View>
-                <Text style={styles.promoHeadline}>{slide.headline}</Text>
-                <View style={styles.promoCta}>
-                  <Text style={styles.promoCtaText}>Đăng ký ngay</Text>
-                </View>
-              </LinearGradient>
-            </ImageBackground>
-          )}
+          </ImageBackground>
         </TouchableOpacity>
       ))}
     </ScrollView>
@@ -322,8 +283,6 @@ export default function HomeScreen({
   const navigation = useNavigation();
   const { user } = useUser();
   const { homeServices } = useFavoriteServices();
-  /** Giảm tải emulator: không realtime + ít decode ảnh mạng (xem PromoCarousel / quà). */
-  const reduceNetworkHeavyWork = useMemo(() => emulatorPerformanceModeActive(), []);
 
   const isLoggedIn = !!user?.authUid;
 
@@ -358,11 +317,7 @@ export default function HomeScreen({
   };
 
   const rewardsSoon = () => {
-    Alert.alert("CastNow", "Đổi quà tPoints đang được hoàn thiện.");
-  };
-
-  const promoSoon = () => {
-    Alert.alert("CastNow", "Chương trình đang được cập nhật.");
+    Alert.alert("CastNow", "Đổi quà cPoints đang được hoàn thiện.");
   };
 
   const openPartnerRegistration = () => {
@@ -391,7 +346,7 @@ export default function HomeScreen({
             <View style={styles.summaryOverlap}>
               <WalletPointsSummary
                 balanceLabel="0 đ"
-                pointsLabel="0 tPoints"
+                pointsLabel="0 cPoints"
                 onWalletPress={walletSoon}
                 onPointsPress={openMemberPoints}
               />
@@ -425,13 +380,13 @@ export default function HomeScreen({
         </View>
 
         <View style={styles.promoSection}>
-          <PromoCarousel onPromoPress={promoSoon} reduceNetworkImages={reduceNetworkHeavyWork} />
+          <PromoCarousel onPromoPress={openPartnerRegistration} />
         </View>
 
         <View style={styles.rewardsWrap}>
           <View style={[styles.sectionHeaderRow, styles.rewardsHeader]}>
             <TouchableOpacity activeOpacity={0.85} style={styles.rewardsTitleRow} onPress={rewardsSoon}>
-              <Text style={styles.sectionTitle}>tPoints & quà</Text>
+              <Text style={styles.sectionTitle}>cPoints & quà</Text>
               <Feather name="chevron-right" size={20} color={C.linkTeal} />
             </TouchableOpacity>
           </View>
@@ -442,58 +397,35 @@ export default function HomeScreen({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.rewardsScrollContent}
           >
-            {rewards.map((item, index) => (
+            {rewards.map((item) => (
               <TouchableOpacity key={item.id} activeOpacity={0.9} style={styles.rewardCard} onPress={rewardsSoon}>
-                {reduceNetworkHeavyWork ? (
+                <ImageBackground
+                  source={{ uri: item.imageUri }}
+                  style={styles.rewardImage}
+                  imageStyle={styles.rewardImageStyle}
+                  resizeMode="cover"
+                >
                   <LinearGradient
-                    colors={index % 3 === 0 ? ["#1e293b", "#475569"] : index % 3 === 1 ? ["#312e81", "#7c3aed"] : ["#14532d", "#15803d"]}
-                    style={[styles.rewardImage, styles.rewardImageStyle]}
+                    colors={["rgba(0,0,0,0.06)", "rgba(0,0,0,0.38)", "rgba(0,0,0,0.52)"]}
+                    start={{ x: 0.5, y: 0 }}
+                    end={{ x: 0.5, y: 1 }}
+                    style={styles.rewardOverlay}
                   >
-                    <LinearGradient
-                      colors={["rgba(0,0,0,0.06)", "rgba(0,0,0,0.38)", "rgba(0,0,0,0.52)"]}
-                      start={{ x: 0.5, y: 0 }}
-                      end={{ x: 0.5, y: 1 }}
-                      style={styles.rewardOverlay}
-                    >
-                      <Text style={styles.rewardPartner}>{item.partner}</Text>
-                      <View style={styles.rewardChip}>
-                        <Text style={styles.rewardChipText}>tPoints</Text>
-                      </View>
-                      <View style={{ flex: 1 }} />
-                      <View>
-                        <Text style={styles.rewardTitle} numberOfLines={2}>
-                          {item.title}
-                        </Text>
-                        <Text style={styles.rewardSubtitle} numberOfLines={2}>
-                          {item.subtitle}
-                        </Text>
-                      </View>
-                    </LinearGradient>
+                    <Text style={styles.rewardPartner}>{item.partner}</Text>
+                    <View style={styles.rewardChip}>
+                      <Text style={styles.rewardChipText}>cPoints</Text>
+                    </View>
+                    <View style={{ flex: 1 }} />
+                    <View>
+                      <Text style={styles.rewardTitle} numberOfLines={2}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.rewardSubtitle} numberOfLines={2}>
+                        {item.subtitle}
+                      </Text>
+                    </View>
                   </LinearGradient>
-                ) : (
-                  <ImageBackground source={{ uri: item.image }} style={styles.rewardImage} imageStyle={styles.rewardImageStyle}>
-                    <LinearGradient
-                      colors={["rgba(0,0,0,0.06)", "rgba(0,0,0,0.38)", "rgba(0,0,0,0.52)"]}
-                      start={{ x: 0.5, y: 0 }}
-                      end={{ x: 0.5, y: 1 }}
-                      style={styles.rewardOverlay}
-                    >
-                      <Text style={styles.rewardPartner}>{item.partner}</Text>
-                      <View style={styles.rewardChip}>
-                        <Text style={styles.rewardChipText}>tPoints</Text>
-                      </View>
-                      <View style={{ flex: 1 }} />
-                      <View>
-                        <Text style={styles.rewardTitle} numberOfLines={2}>
-                          {item.title}
-                        </Text>
-                        <Text style={styles.rewardSubtitle} numberOfLines={2}>
-                          {item.subtitle}
-                        </Text>
-                      </View>
-                    </LinearGradient>
-                  </ImageBackground>
-                )}
+                </ImageBackground>
               </TouchableOpacity>
             ))}
           </ScrollView>

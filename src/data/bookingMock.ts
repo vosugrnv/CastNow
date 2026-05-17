@@ -6,17 +6,7 @@ export type ServiceItem = {
   duration: string;
 };
 
-export type AddressItem = {
-  id: string;
-  label: string;
-  detail: string;
-  lat?: number;
-  lng?: number;
-  isDefault?: boolean;
-  contactName?: string;
-  phone?: string;
-  note?: string;
-};
+export type { AddressItem } from "../types/bookingAddress";
 
 export type TimeSlot = {
   id: string;
@@ -77,26 +67,6 @@ export const services: ServiceItem[] = [
     icon: "calendar-outline",
     priceFrom: "Từ 5.000.000đ / sự kiện",
     duration: "Theo hợp đồng",
-  },
-];
-
-export const addresses: AddressItem[] = [
-  {
-    id: "1",
-    label: "Studio",
-    detail: "Tầng 3, 45 Lý Thường Kiệt, Q. Hoàn Kiếm, Hà Nội",
-    lat: 21.0288,
-    lng: 105.8502,
-    isDefault: true,
-    contactName: "Nguyễn Minh Anh",
-    phone: "0912345678",
-  },
-  {
-    id: "2",
-    label: "Địa điểm ngoại cảnh",
-    detail: "Công viên Yên Sở, Hoàng Mai, Hà Nội",
-    lat: 21.0037,
-    lng: 105.8089,
   },
 ];
 

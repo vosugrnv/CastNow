@@ -185,7 +185,7 @@ begin
     wallet_id, owner_id, booking_id, tx_type, status, amount, fee_amount, note, applied_at, created_at
   )
   values
-    (v_customer_wallet, p_customer_id, null, 'topup', 'succeeded', 1000000, 0, '[DEMO_SEED] Nạp ví tPoints', now(), now() - interval '2 day'),
+    (v_customer_wallet, p_customer_id, null, 'topup', 'succeeded', 1000000, 0, '[DEMO_SEED] Nạp ví cPoints', now(), now() - interval '2 day'),
     (v_customer_wallet, p_customer_id, v_booking_1, 'booking_payment', 'succeeded', 495000, 0, '[DEMO_SEED] Thanh toán buổi chụp', now(), now() - interval '3 hour'),
     (v_worker_wallet, p_worker_id, v_booking_1, 'booking_income', 'succeeded', 410000, 0, '[DEMO_SEED] Thu nhập buổi chụp', now(), now() - interval '2 hour'),
     (v_worker_wallet, p_worker_id, null, 'withdrawal', 'pending', 1200000, 15000, '[DEMO_SEED] Yêu cầu rút tiền', null, now() - interval '1 hour');

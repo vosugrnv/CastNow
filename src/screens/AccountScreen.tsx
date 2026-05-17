@@ -65,7 +65,7 @@ const accountMenuLoggedIn: MenuItem[] = [
 
 const utilities: MenuItem[] = [
   { label: "Ví CastNow", icon: "wallet-outline" },
-  { label: "tPoints & quà", icon: "medal-outline" },
+  { label: "cPoints & quà", icon: "medal-outline" },
   { label: "Gói ưu đãi", icon: "ticket-percent-outline" },
   { label: "Mời bạn bè", icon: "heart-outline" },
 ];
@@ -224,7 +224,7 @@ export default function AccountScreen({
       navigation.navigate("TPay", { initialTab: "account" });
       return;
     }
-    if (item.label === "tPoints & quà") {
+    if (item.label === "cPoints & quà") {
       navigation.navigate("MemberInfo", { entrySource: "account" });
       return;
     }

@@ -4,13 +4,16 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
-import type { AddressItem } from "../../data/bookingMock";
+import { persistNewBookingAddress } from "../../lib/bookingAddresses";
+import { useUser } from "../../contexts/UserContext";
+import type { AddressItem } from "../../types/bookingAddress";
 import { BookingStackParamList } from "../../navigation/BookingStack";
 import { bookingShadow, bookingTheme } from "../../theme/bookingTheme";
 
 type Props = NativeStackScreenProps<BookingStackParamList, "AddAddress">;
 
 export function AddAddressScreen({ navigation }: Props) {
+  const { user } = useUser();
   const [addressLabel, setAddressLabel] = useState("");
   const [contactName, setContactName] = useState("");
   const [phone, setPhone] = useState("");
@@ -24,12 +27,12 @@ export function AddAddressScreen({ navigation }: Props) {
     addressDetail.trim().length >= 8 &&
     isPhoneValid;
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!canSave) {
       return;
     }
 
-    const newAddress: AddressItem = {
+    const draft: AddressItem = {
       id: `custom-${Date.now()}`,
       label: addressLabel.trim(),
       detail: addressDetail.trim(),
@@ -38,7 +41,8 @@ export function AddAddressScreen({ navigation }: Props) {
       note: note.trim() || undefined,
     };
 
-    navigation.navigate("AddressSelect", { newAddress });
+    const saved = await persistNewBookingAddress(user?.authUid, draft);
+    navigation.navigate("AddressSelect", { newAddress: saved });
   };
 
   return (
