@@ -1,0 +1,58 @@
+Deploy Edge Function: payos-confirm (CastNow)
+=============================================
+
+Mục đích: Sau khi user thanh toán PayOS, app gọi function này để xác nhận và cộng tiền vào ví.
+
+A) Deploy bằng CLI (nhanh nhất)
+-------------------------------
+1. Đăng nhập Supabase đúng tài khoản sở hữu project CastNow (ref: haqjormtknleryjztksd):
+     npx supabase login
+
+   Nếu `supabase projects list` KHÔNG thấy project CastNow → dùng Access Token (bước 2).
+
+2. Lấy token: https://supabase.com/dashboard/account/tokens → Generate new token
+
+3. Trong terminal (thư mục CastNow):
+     export SUPABASE_ACCESS_TOKEN=<token_vừa_tạo>
+     npm run deploy:payos-confirm
+
+   (CLI đọc token từ biến môi trường — KHÔNG dùng cờ --token.)
+
+   Script sẽ:
+   - deploy supabase/functions/payos-confirm/index.ts
+   - set secrets PAYOS_CLIENT_ID, PAYOS_API_KEY từ .env
+
+   (SUPABASE_URL và SUPABASE_SERVICE_ROLE_KEY Supabase tự inject cho Edge.)
+
+B) Deploy thủ công trên Dashboard
+---------------------------------
+1. Mở: https://supabase.com/dashboard/project/haqjormtknleryjztksd/functions
+
+2. New function → tên: payos-confirm
+
+3. Dán toàn bộ nội dung file:
+     supabase/functions/payos-confirm/index.ts
+
+4. Tắt "Enforce JWT" / verify_jwt = false (function nhận orderCode từ app sau PayOS).
+
+5. Project Settings → Edge Functions → Secrets (hoặc Secrets của function):
+     PAYOS_CLIENT_ID     = giá trị EXPO_PUBLIC_PAYOS_CLIENT_ID trong .env
+     PAYOS_API_KEY       = giá trị EXPO_PUBLIC_PAYOS_API_KEY trong .env
+
+6. Deploy / Save
+
+C) Kiểm tra sau deploy
+----------------------
+- OPTIONS không còn 404:
+    curl -s -o /dev/null -w "%{http_code}\n" -X OPTIONS \
+      "https://haqjormtknleryjztksd.supabase.co/functions/v1/payos-confirm"
+  Kỳ vọng: 200 (hoặc 204), không phải 404.
+
+- Test thật trên app: Ví CastNow → Nạp tiền → PayOS → thanh toán → quay app → số dư tăng.
+
+Lỗi thường gặp
+--------------
+- 403 khi deploy CLI: sai tài khoản → dùng SUPABASE_ACCESS_TOKEN của owner project.
+- server_misconfigured: thiếu secrets PAYOS_* trên Edge.
+- session_not_found: chưa gọi registerPayOsTopupSession trước khi mở PayOS (lỗi app flow).
+- not_paid_or_pending: user chưa thanh toán xong trên PayOS.

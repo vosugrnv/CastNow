@@ -11,6 +11,7 @@ import {
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../../contexts/LocaleContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
 import {
   workerColors as C,
@@ -32,84 +33,159 @@ type Course = {
   category: string;
 };
 
-const courses: Course[] = [
-  {
-    id: "c-onboarding",
-    title: "Khởi đầu nhanh cùng CastNow Partner",
-    level: "basic",
-    duration: "30 phút",
-    lessons: 5,
-    cover:
-      "https://images.unsplash.com/photo-1521737604893-d14cc237f11d?q=80&w=900&auto=format&fit=crop",
-    progress: 1,
-    reward: 50000,
-    category: "Bắt buộc",
-  },
-  {
-    id: "c-clean",
-    title: "Vệ sinh nhà chuyên sâu cho thợ mới",
-    level: "basic",
-    duration: "1 giờ 10 phút",
-    lessons: 8,
-    cover:
-      "https://images.unsplash.com/photo-1581578017093-cd30fce4eeb7?q=80&w=900&auto=format&fit=crop",
-    progress: 0.6,
-    reward: 80000,
-    category: "Vệ sinh",
-  },
-  {
-    id: "c-aircond",
-    title: "Vệ sinh & bảo trì máy lạnh chuẩn kỹ thuật",
-    level: "intermediate",
-    duration: "2 giờ",
-    lessons: 12,
-    cover:
-      "https://images.unsplash.com/photo-1581094651181-35942459ef62?q=80&w=900&auto=format&fit=crop",
-    progress: 0.25,
-    reward: 120000,
-    category: "Điện lạnh",
-  },
-  {
-    id: "c-soft",
-    title: "Kỹ năng giao tiếp với khách 5 sao",
-    level: "basic",
-    duration: "45 phút",
-    lessons: 6,
-    cover:
-      "https://images.unsplash.com/photo-1573164574572-cb89e39749b4?q=80&w=900&auto=format&fit=crop",
-    progress: 0,
-    reward: 60000,
-    category: "Kỹ năng mềm",
-  },
-  {
-    id: "c-pro",
-    title: "Quy trình thi công lắp đặt nội thất",
-    level: "pro",
-    duration: "3 giờ",
-    lessons: 15,
-    cover:
-      "https://images.unsplash.com/photo-1503389152951-9f343605f61e?q=80&w=900&auto=format&fit=crop",
-    progress: 0,
-    reward: 200000,
-    category: "Kỹ thuật",
-  },
-];
-
-const levelMeta: Record<CourseLevel, { label: string; color: string; bg: string }> = {
-  basic: { label: "Cơ bản", color: "#0369A1", bg: "#E0F2FE" },
-  intermediate: { label: "Nâng cao", color: "#B45309", bg: "#FEF3C7" },
-  pro: { label: "Chuyên sâu", color: "#6D28D9", bg: "#EDE9FE" },
-};
-
-const tabs = ["Tất cả", "Bắt buộc", "Vệ sinh", "Điện lạnh", "Kỹ năng mềm", "Kỹ thuật"];
-
 export default function WorkerTrainingScreen() {
   const insets = useSafeAreaInsets();
-  const [activeTab, setActiveTab] = useState("Tất cả");
+  const { t, locale } = useLocale();
+  const allLabel = t("worker.training.tabAll");
+
+  const courses: Course[] = useMemo(() => {
+    if (locale === "en") {
+      return [
+        {
+          id: "c-onboarding",
+          title: "Quick start with CastNow Partner",
+          level: "basic",
+          duration: "30 min",
+          lessons: 5,
+          cover:
+            "https://images.unsplash.com/photo-1521737604893-d14cc237f11d?q=80&w=900&auto=format&fit=crop",
+          progress: 1,
+          reward: 50000,
+          category: "Required",
+        },
+        {
+          id: "c-clean",
+          title: "Deep home cleaning for new partners",
+          level: "basic",
+          duration: "1h 10m",
+          lessons: 8,
+          cover:
+            "https://images.unsplash.com/photo-1581578017093-cd30fce4eeb7?q=80&w=900&auto=format&fit=crop",
+          progress: 0.6,
+          reward: 80000,
+          category: "Cleaning",
+        },
+        {
+          id: "c-aircond",
+          title: "AC cleaning & maintenance standards",
+          level: "intermediate",
+          duration: "2 hours",
+          lessons: 12,
+          cover:
+            "https://images.unsplash.com/photo-1581094651181-35942459ef62?q=80&w=900&auto=format&fit=crop",
+          progress: 0.25,
+          reward: 120000,
+          category: "HVAC",
+        },
+        {
+          id: "c-soft",
+          title: "5-star customer communication",
+          level: "basic",
+          duration: "45 min",
+          lessons: 6,
+          cover:
+            "https://images.unsplash.com/photo-1573164574572-cb89e39749b4?q=80&w=900&auto=format&fit=crop",
+          progress: 0,
+          reward: 60000,
+          category: "Soft skills",
+        },
+        {
+          id: "c-pro",
+          title: "Interior installation workflow",
+          level: "pro",
+          duration: "3 hours",
+          lessons: 15,
+          cover:
+            "https://images.unsplash.com/photo-1503389152951-9f343605f61e?q=80&w=900&auto=format&fit=crop",
+          progress: 0,
+          reward: 200000,
+          category: "Technical",
+        },
+      ];
+    }
+    return [
+      {
+        id: "c-onboarding",
+        title: "Khởi đầu nhanh cùng CastNow Partner",
+        level: "basic",
+        duration: "30 phút",
+        lessons: 5,
+        cover:
+          "https://images.unsplash.com/photo-1521737604893-d14cc237f11d?q=80&w=900&auto=format&fit=crop",
+        progress: 1,
+        reward: 50000,
+        category: "Bắt buộc",
+      },
+      {
+        id: "c-clean",
+        title: "Quy tắc ứng xử & an toàn trên set cho đối tác mới",
+        level: "basic",
+        duration: "1 giờ 10 phút",
+        lessons: 8,
+        cover:
+          "https://images.unsplash.com/photo-1581578017093-cd30fce4eeb7?q=80&w=900&auto=format&fit=crop",
+        progress: 0.6,
+        reward: 80000,
+        category: "Casting",
+      },
+      {
+        id: "c-aircond",
+        title: "Vệ sinh & bảo trì máy lạnh chuẩn kỹ thuật",
+        level: "intermediate",
+        duration: "2 giờ",
+        lessons: 12,
+        cover:
+          "https://images.unsplash.com/photo-1581094651181-35942459ef62?q=80&w=900&auto=format&fit=crop",
+        progress: 0.25,
+        reward: 120000,
+        category: "Điện lạnh",
+      },
+      {
+        id: "c-soft",
+        title: "Kỹ năng giao tiếp với khách 5 sao",
+        level: "basic",
+        duration: "45 phút",
+        lessons: 6,
+        cover:
+          "https://images.unsplash.com/photo-1573164574572-cb89e39749b4?q=80&w=900&auto=format&fit=crop",
+        progress: 0,
+        reward: 60000,
+        category: "Kỹ năng mềm",
+      },
+      {
+        id: "c-pro",
+        title: "Quy trình thi công lắp đặt nội thất",
+        level: "pro",
+        duration: "3 giờ",
+        lessons: 15,
+        cover:
+          "https://images.unsplash.com/photo-1503389152951-9f343605f61e?q=80&w=900&auto=format&fit=crop",
+        progress: 0,
+        reward: 200000,
+        category: "Kỹ thuật",
+      },
+    ];
+  }, [locale]);
+
+  const levelMeta: Record<CourseLevel, { label: string; color: string; bg: string }> = useMemo(
+    () => ({
+      basic: { label: t("worker.training.levelBasic"), color: "#0369A1", bg: "#E0F2FE" },
+      intermediate: { label: t("worker.training.levelIntermediate"), color: "#B45309", bg: "#FEF3C7" },
+      pro: { label: t("worker.training.levelPro"), color: "#6D28D9", bg: "#EDE9FE" },
+    }),
+    [t],
+  );
+
+  const tabs = useMemo(
+    () => [allLabel, ...Array.from(new Set(courses.map((c) => c.category)))],
+    [allLabel, courses],
+  );
+
+  const [activeTab, setActiveTab] = useState(allLabel);
 
   const filtered = useMemo(
-    () => (activeTab === "Tất cả" ? courses : courses.filter((c) => c.category === activeTab)),
-    [activeTab],
+    () => (activeTab === allLabel ? courses : courses.filter((c) => c.category === activeTab)),
+    [activeTab, allLabel, courses],
   );
 
   const totalEarned = courses
@@ -121,11 +197,15 @@ export default function WorkerTrainingScreen() {
   const open = (course: Course) => {
     Alert.alert(
       course.title,
-      `Khoá học có ${course.lessons} bài · ${course.duration}.\nHoàn thành để nhận ${course.reward.toLocaleString("vi-VN")}đ thưởng đào tạo.`,
+      t("worker.training.courseAlertBody", {
+        lessons: course.lessons,
+        duration: course.duration,
+        reward: `${course.reward.toLocaleString("vi-VN")}đ`,
+      }),
       [
-        { text: "Để sau", style: "cancel" },
+        { text: t("worker.common.later"), style: "cancel" },
         {
-          text: course.progress > 0 ? "Tiếp tục học" : "Bắt đầu",
+          text: course.progress > 0 ? t("worker.training.alertContinue") : t("worker.training.alertStart"),
           onPress: () => {},
         },
       ],
@@ -135,8 +215,8 @@ export default function WorkerTrainingScreen() {
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Trung tâm đào tạo"
-        subtitle="Học để nâng hạng & nhận thưởng đào tạo từ CastNow."
+        title={t("worker.training.title")}
+        subtitle={t("worker.training.subtitle")}
       />
 
       <ScrollView
@@ -149,13 +229,13 @@ export default function WorkerTrainingScreen() {
             <Text style={styles.summaryValue}>
               {courses.filter((c) => c.progress >= 1).length}
             </Text>
-            <Text style={styles.summaryLabel}>Đã hoàn thành</Text>
+            <Text style={styles.summaryLabel}>{t("worker.training.summaryCompleted")}</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
-            <Ionicons name="time-outline" size={22} color="#0891B2" />
+            <Ionicons name="time-outline" size={22} color={C.primary} />
             <Text style={styles.summaryValue}>{inProgress}</Text>
-            <Text style={styles.summaryLabel}>Đang học</Text>
+            <Text style={styles.summaryLabel}>{t("worker.training.inProgressLabel")}</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
@@ -163,7 +243,7 @@ export default function WorkerTrainingScreen() {
             <Text style={[styles.summaryValue, { color: "#10B981" }]}>
               {totalEarned.toLocaleString("vi-VN")}đ
             </Text>
-            <Text style={styles.summaryLabel}>Thưởng đào tạo</Text>
+            <Text style={styles.summaryLabel}>{t("worker.training.summaryReward")}</Text>
           </View>
         </View>
 
@@ -172,15 +252,15 @@ export default function WorkerTrainingScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.tabBar}
         >
-          {tabs.map((t) => {
-            const active = t === activeTab;
+          {tabs.map((tab) => {
+            const active = tab === activeTab;
             return (
               <Pressable
-                key={t}
-                onPress={() => setActiveTab(t)}
+                key={tab}
+                onPress={() => setActiveTab(tab)}
                 style={[styles.tabBtn, active && styles.tabBtnActive]}
               >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t}</Text>
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab}</Text>
               </Pressable>
             );
           })}
@@ -218,7 +298,9 @@ export default function WorkerTrainingScreen() {
                     size={12}
                     color={C.textMuted}
                   />
-                  <Text style={styles.courseMetaText}>{c.lessons} bài</Text>
+                  <Text style={styles.courseMetaText}>
+                    {t("worker.training.lessonsUnit", { count: c.lessons })}
+                  </Text>
                 </View>
 
                 <View style={styles.progressTrack}>
@@ -226,10 +308,10 @@ export default function WorkerTrainingScreen() {
                 </View>
                 <Text style={styles.progressText}>
                   {c.progress >= 1
-                    ? "Đã hoàn thành"
+                    ? t("worker.training.statusDone")
                     : c.progress > 0
-                      ? `Đã học ${progressPct}%`
-                      : "Chưa bắt đầu"}
+                      ? t("worker.training.statusInProgress", { pct: progressPct })
+                      : t("worker.training.statusNotStarted")}
                 </Text>
               </View>
             </Pressable>

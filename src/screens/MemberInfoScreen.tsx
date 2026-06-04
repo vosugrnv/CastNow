@@ -22,6 +22,16 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useCPoints } from "../contexts/CPointsContext";
+import { useLocale } from "../contexts/LocaleContext";
+import {
+  LOYALTY_TIER_ORDER,
+  pointsToNextTier,
+  tierProgressRatio,
+  type LoyaltyTierKey,
+} from "../lib/cPoints";
+import { isCastNowPartner } from "../lib/partnerAccess";
+import { useUser } from "../contexts/UserContext";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
 import { castnowCustomer } from "../theme/customerTheme";
 
@@ -30,7 +40,6 @@ const { width: SCREEN_W } = Dimensions.get("window");
 const C = {
   orange: castnowCustomer.orange,
   orangeDeep: castnowCustomer.orangeDeep,
-  orangeSoft: castnowCustomer.orangeSoft,
   text: castnowCustomer.text,
   muted: castnowCustomer.textMuted,
   greenLink: castnowCustomer.accentTeal,
@@ -39,107 +48,121 @@ const C = {
   card: castnowCustomer.card,
 };
 
-type TierKey = "member" | "silver" | "gold" | "platinum";
+function tierLabelKey(key: LoyaltyTierKey): "tierMember" | "tierSilver" | "tierGold" | "tierPlatinum" {
+  const map: Record<LoyaltyTierKey, "tierMember" | "tierSilver" | "tierGold" | "tierPlatinum"> = {
+    member: "tierMember",
+    silver: "tierSilver",
+    gold: "tierGold",
+    platinum: "tierPlatinum",
+  };
+  return map[key];
+}
 
-const TIER_ORDER: { key: TierKey; label: string }[] = [
-  { key: "member", label: "Thành viên" },
-  { key: "silver", label: "Bạc" },
-  { key: "gold", label: "Vàng" },
-  { key: "platinum", label: "Bạch kim" },
-];
-
-const TIER_POINTS_THRESHOLD: Record<TierKey, number> = {
-  member: 0,
-  silver: 200,
-  gold: 600,
-  platinum: 1500,
-};
-
-const BENEFITS: Record<TierKey, string[]> = {
-  member: [
-    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
-  ],
-  silver: [
-    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
-    "Được hưởng hệ số ưu đãi nhân 1.1.",
-    "Được hưởng những ưu đãi đặc biệt riêng của thành viên hạng \"Bạc\".",
-  ],
-  gold: [
-    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
-    "Được hưởng hệ số ưu đãi nhân 1.2.",
-    "Được hưởng những ưu đãi đặc biệt riêng của thành viên hạng \"Vàng\".",
-  ],
-  platinum: [
-    "Dùng điểm cPoint để đổi những phần quà hấp dẫn từ CastNow và các đối tác của CastNow.",
-    "Được hưởng hệ số ưu đãi nhân 1.4.",
-    "Được hưởng những ưu đãi đặc biệt riêng của thành viên hạng \"Bạch kim\".",
-    "Ưu tiên khi đặt lịch trên ứng dụng.",
-  ],
-};
-
-/** Demo: sau này lấy từ backend / profile */
-const MOCK_POINTS = 0;
-const MOCK_LOYALTY_TIER: TierKey = "member";
-
-function pointsToNextTier(current: TierKey, points: number): { need: number; nextLabel: string } | null {
-  const idx = TIER_ORDER.findIndex((t) => t.key === current);
-  if (idx < 0 || idx >= TIER_ORDER.length - 1) return null;
-  const next = TIER_ORDER[idx + 1].key;
-  const threshold = TIER_POINTS_THRESHOLD[next];
-  const need = Math.max(0, threshold - points);
-  return { need, nextLabel: TIER_ORDER[idx + 1].label };
+function benefitsForTier(
+  tier: LoyaltyTierKey,
+  t: (key: string) => string,
+): string[] {
+  const lines = [t("member.benefitMember1")];
+  if (tier === "silver") {
+    lines.push(t("member.benefitSilver2"), t("member.benefitSilver3"));
+  }
+  if (tier === "gold") {
+    lines.push(t("member.benefitGold2"), t("member.benefitGold3"));
+  }
+  if (tier === "platinum") {
+    lines.push(t("member.benefitPlatinum2"), t("member.benefitPlatinum3"), t("member.benefitPlatinum4"));
+  }
+  return lines;
 }
 
 export default function MemberInfoScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const route = useRoute<RouteProp<AccountStackParamList, "MemberInfo">>();
   const entrySource = route.params?.entrySource ?? "account";
+  const { t } = useLocale();
+  const { user } = useUser();
+  const { lifetimeEarned, availableBalance, tier, refresh } = useCPoints();
+  const insets = useSafeAreaInsets();
+
+  const [selectedTier, setSelectedTier] = useState<LoyaltyTierKey>(tier);
+
+  const partnerOk = isCastNowPartner(user);
 
   const handleBack = useCallback(() => {
     if (entrySource === "home") {
-      navigation.pop();
       navigation.getParent()?.navigate("Home");
       return;
     }
-    navigation.goBack();
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate("AccountMain");
+    }
   }, [entrySource, navigation]);
 
   useFocusEffect(
     useCallback(() => {
+      if (!partnerOk) {
+        Alert.alert(t("member.partnerOnlyTitle"), t("member.partnerOnlyMsg"), [
+          { text: t("common.ok"), onPress: handleBack },
+        ]);
+        return;
+      }
+      void refresh();
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         handleBack();
         return true;
       });
       return () => sub.remove();
-    }, [handleBack]),
+    }, [partnerOk, handleBack, refresh, t]),
   );
 
-  const insets = useSafeAreaInsets();
-  const [selectedTier, setSelectedTier] = useState<TierKey>(MOCK_LOYALTY_TIER);
+  const tierTabs = useMemo(
+    () =>
+      LOYALTY_TIER_ORDER.map((row) => ({
+        key: row.key,
+        label: t(`member.${tierLabelKey(row.key)}`),
+      })),
+    [t],
+  );
 
-  const cardTierLabel = useMemo(() => TIER_ORDER.find((t) => t.key === MOCK_LOYALTY_TIER)?.label ?? "Thành viên", []);
+  const cardTierLabel = t(`member.${tierLabelKey(tier)}`);
 
-  const progressInfo = useMemo(() => pointsToNextTier(MOCK_LOYALTY_TIER, MOCK_POINTS), []);
+  const progressInfo = useMemo(
+    () => pointsToNextTier(tier, lifetimeEarned),
+    [tier, lifetimeEarned],
+  );
 
-  const progressRatio = useMemo(() => {
-    if (!progressInfo) return 1;
-    const curThreshold = TIER_POINTS_THRESHOLD[MOCK_LOYALTY_TIER];
-    const idx = TIER_ORDER.findIndex((t) => t.key === MOCK_LOYALTY_TIER);
-    const nextKey = idx >= 0 && idx < TIER_ORDER.length - 1 ? TIER_ORDER[idx + 1].key : MOCK_LOYALTY_TIER;
-    const nextThreshold = TIER_POINTS_THRESHOLD[nextKey];
-    const span = nextThreshold - curThreshold;
-    if (span <= 0) return 1;
-    return Math.min(1, Math.max(0, (MOCK_POINTS - curThreshold) / span));
-  }, [progressInfo]);
+  const progressRatio = useMemo(
+    () => tierProgressRatio(tier, lifetimeEarned),
+    [tier, lifetimeEarned],
+  );
 
-  const benefitTitle = useMemo(() => {
-    const label = TIER_ORDER.find((t) => t.key === selectedTier)?.label ?? "";
-    return `Đặc quyền dành cho thành viên ${label}`;
-  }, [selectedTier]);
+  const benefitTitle = t("member.benefitsTitle", {
+    tier: t(`member.${tierLabelKey(selectedTier)}`),
+  });
 
-  const benefits = BENEFITS[selectedTier];
+  const benefits = useMemo(() => benefitsForTier(selectedTier, t), [selectedTier, t]);
 
-  const comingSoon = () => Alert.alert("CastNow", "Tính năng đang được hoàn thiện.");
+  const comingSoon = () => Alert.alert(t("common.castnow"), t("member.comingSoon"));
+
+  const pointsDisplay = Number.isInteger(availableBalance)
+    ? String(availableBalance)
+    : availableBalance.toFixed(1).replace(/\.0$/, "");
+
+  if (!partnerOk) {
+    return (
+      <SafeAreaView style={styles.safe} edges={["top"]}>
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backBtn} onPress={handleBack} activeOpacity={0.8}>
+            <Ionicons name="arrow-back" size={24} color={C.text} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>{t("member.title")}</Text>
+          <View style={styles.headerRight} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -147,7 +170,7 @@ export default function MemberInfoScreen() {
         <TouchableOpacity style={styles.backBtn} onPress={handleBack} activeOpacity={0.8}>
           <Ionicons name="arrow-back" size={24} color={C.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Thông tin thành viên</Text>
+        <Text style={styles.headerTitle}>{t("member.title")}</Text>
         <View style={styles.headerRight} />
       </View>
 
@@ -170,7 +193,7 @@ export default function MemberInfoScreen() {
             <View style={styles.pointsRow}>
               <MaterialCommunityIcons name="medal-outline" size={24} color="#C9A227" />
               <Text style={styles.pointsText}>
-                {MOCK_POINTS} <Text style={styles.pointsUnit}>cPoint</Text>
+                {pointsDisplay} <Text style={styles.pointsUnit}>{t("member.pointsUnit")}</Text>
               </Text>
             </View>
 
@@ -187,39 +210,42 @@ export default function MemberInfoScreen() {
 
             {progressInfo ? (
               <Text style={styles.progressHint}>
-                Tích lũy thêm {progressInfo.need} cPoint để thăng hạng {progressInfo.nextLabel}
+                {t("member.pointsToNext", {
+                  need: progressInfo.need,
+                  tier: t(`member.${tierLabelKey(progressInfo.nextKey)}`),
+                })}
               </Text>
             ) : (
-              <Text style={styles.progressHint}>Bạn đang ở hạng cao nhất. Cảm ơn bạn đã đồng hành cùng CastNow!</Text>
+              <Text style={styles.progressHint}>{t("member.maxTier")}</Text>
             )}
           </LinearGradient>
         </View>
 
         <View style={styles.quickRow}>
           <QuickAction
-            icon={<MaterialCommunityIcons name="ticket-percent-outline" size={22} color={C.orange} />}
-            label="Xem các ưu đãi"
+            icon={<MaterialCommunityIcons name="ticket-percent-outline" size={28} color="#6366F1" />}
+            label={t("member.quickOffers")}
             onPress={comingSoon}
           />
           <QuickAction
-            icon={<MaterialCommunityIcons name="history" size={22} color={C.orange} />}
-            label="Lịch sử cPoints"
-            onPress={comingSoon}
+            icon={<MaterialCommunityIcons name="history" size={28} color="#6366F1" />}
+            label={t("member.quickHistory")}
+            onPress={() => navigation.navigate("CPointsHistory")}
           />
           <QuickAction
-            icon={<MaterialCommunityIcons name="help-circle-outline" size={22} color={C.orange} />}
-            label={'Làm thế nào để tích điểm\ncPoints'}
-            onPress={comingSoon}
+            icon={<MaterialCommunityIcons name="help-circle-outline" size={28} color="#6366F1" />}
+            label={t("member.quickHowTo")}
+            onPress={() => navigation.navigate("CPointsHowTo")}
           />
         </View>
 
         <View style={styles.benefitsShell}>
           <View style={styles.tierTabsRow}>
-            {TIER_ORDER.map((t) => {
-              const active = t.key === selectedTier;
+            {tierTabs.map((tab) => {
+              const active = tab.key === selectedTier;
               return (
-                <Pressable key={t.key} onPress={() => setSelectedTier(t.key)} style={styles.tierTab}>
-                  <Text style={[styles.tierTabText, active && styles.tierTabTextActive]}>{t.label}</Text>
+                <Pressable key={tab.key} onPress={() => setSelectedTier(tab.key)} style={styles.tierTab}>
+                  <Text style={[styles.tierTabText, active && styles.tierTabTextActive]}>{tab.label}</Text>
                   {active ? <View style={styles.tierTabUnderline} /> : <View style={styles.tierTabUnderlineSpacer} />}
                 </Pressable>
               );
@@ -238,16 +264,16 @@ export default function MemberInfoScreen() {
               </View>
             ))}
 
-            <Text style={styles.benefitFootnote}>Đổi điểm không ảnh hưởng đến tiến độ hạng mức</Text>
+            <Text style={styles.benefitFootnote}>{t("member.redeemFootnote")}</Text>
 
-            <TouchableOpacity activeOpacity={0.85} onPress={comingSoon} style={styles.seeMoreWrap}>
-              <Text style={styles.seeMore}>Xem thêm</Text>
+            <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.navigate("CPointsHowTo")} style={styles.seeMoreWrap}>
+              <Text style={styles.seeMore}>{t("member.seeMore")}</Text>
             </TouchableOpacity>
           </View>
         </View>
 
         <View style={styles.recommendHeader}>
-          <Text style={styles.recommendTitle}>Đề xuất cho bạn</Text>
+          <Text style={styles.recommendTitle}>{t("member.recommendTitle")}</Text>
           <Ionicons name="chevron-forward" size={18} color={C.greenLink} />
         </View>
 
@@ -294,11 +320,15 @@ function QuickAction({
   label: string;
   onPress: () => void;
 }) {
-  const w = (SCREEN_W - 18 * 2 - 16 * 2) / 3;
   return (
-    <TouchableOpacity style={[styles.quickItem, { width: w }]} activeOpacity={0.88} onPress={onPress}>
+    <TouchableOpacity style={styles.quickItem} activeOpacity={0.88} onPress={onPress}>
       <View style={styles.quickCircle}>{icon}</View>
-      <Text style={styles.quickLabel} numberOfLines={3}>
+      <Text
+        style={styles.quickLabel}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.78}
+      >
         {label}
       </Text>
     </TouchableOpacity>
@@ -451,28 +481,41 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     marginTop: 22,
-    gap: 12,
+    gap: 10,
+    paddingHorizontal: 2,
   },
   quickItem: {
+    flex: 1,
+    minWidth: 0,
     alignItems: "center",
   },
   quickCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: C.orangeSoft,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: "#EEF2FF",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 8,
+    marginBottom: 10,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,138,0,0.2)",
+    borderColor: "rgba(99,102,241,0.18)",
+    ...Platform.select({
+      ios: {
+        shadowColor: "#6366F1",
+        shadowOpacity: 0.12,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 4 },
+      },
+      android: { elevation: 3 },
+    }),
   },
   quickLabel: {
+    width: "100%",
     fontSize: 11,
-    lineHeight: 15,
+    lineHeight: 14,
     textAlign: "center",
     color: C.text,
-    fontWeight: "500",
+    fontWeight: "600",
   },
   benefitsShell: {
     marginTop: 22,

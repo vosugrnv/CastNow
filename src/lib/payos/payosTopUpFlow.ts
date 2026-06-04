@@ -1,6 +1,8 @@
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
+import { Platform } from "react-native";
 
+import { formatMinAmountVnd, isValidMinAmountVnd } from "../../constants/minAmountVnd";
 import {
   makePayOsOrderCode,
   payosConfigured,
@@ -12,6 +14,43 @@ import { finalizePayOsTopupWithEdge, registerPayOsTopupSession } from "../supaba
 
 function sleep(ms: number) {
   return new Promise<void>((r) => setTimeout(r, ms));
+}
+
+/**
+ * returnUrl / cancelUrl dùng khi tạo chữ ký PayOS.
+ * - Nếu set đủ EXPO_PUBLIC_PAYOS_RETURN_URL + EXPO_PUBLIC_PAYOS_CANCEL_URL (HTTPS khuyến nghị),
+ *   PayOS / cổng ngân hàng thường ổn định hơn so với scheme app (castnow://) trên Android.
+ * - Nếu không set: dùng deep link qua expo-linking (dev: exp://…, bản cài: castnow://…).
+ */
+function getPayOsRedirectUrls(): { returnUrl: string; cancelUrl: string } {
+  const returnUrl = process.env.EXPO_PUBLIC_PAYOS_RETURN_URL?.trim() ?? "";
+  const cancelUrl = process.env.EXPO_PUBLIC_PAYOS_CANCEL_URL?.trim() ?? "";
+  if (returnUrl.length > 0 && cancelUrl.length > 0) {
+    return { returnUrl, cancelUrl };
+  }
+  return {
+    returnUrl: Linking.createURL("/payos/return"),
+    cancelUrl: Linking.createURL("/payos/cancel"),
+  };
+}
+
+/** Android: Custom Tabs / trình duyệt ngoài thường tương thích PayOS hơn ASWebAuthenticationSession-style. */
+function shouldOpenPayOsCheckoutInStandaloneBrowser(): boolean {
+  if (process.env.EXPO_PUBLIC_PAYOS_FORCE_EXTERNAL_BROWSER === "1") return true;
+  if (Platform.OS === "android" && process.env.EXPO_PUBLIC_PAYOS_USE_AUTH_SESSION === "1") {
+    return false;
+  }
+  return Platform.OS === "android";
+}
+
+async function openPayOsCheckoutPage(checkoutUrl: string, returnUrl: string): Promise<void> {
+  if (shouldOpenPayOsCheckoutInStandaloneBrowser()) {
+    await WebBrowser.openBrowserAsync(checkoutUrl);
+    return;
+  }
+  await WebBrowser.openAuthSessionAsync(checkoutUrl, returnUrl).catch(async () => {
+    await WebBrowser.openBrowserAsync(checkoutUrl);
+  });
 }
 
 export type PayOsWalletTopUpOutcome = {
@@ -32,17 +71,16 @@ export async function runPayOsWalletTopUp(userId: string, amountVnd: number): Pr
     throw new Error("Chưa cấu hình PayOS: thiếu EXPO_PUBLIC_PAYOS_CLIENT_ID / API_KEY / CHECKSUM_KEY.");
   }
 
-  if (!Number.isFinite(amountVnd) || amountVnd < 10000) {
-    throw new Error("Số tiền tối thiểu 10.000 đ.");
+  if (!isValidMinAmountVnd(amountVnd)) {
+    throw new Error(`Số tiền tối thiểu ${formatMinAmountVnd()}.`);
   }
 
   const orderCode = makePayOsOrderCode();
 
-  const cancelUrl = Linking.createURL("/payos/cancel");
-  const returnUrl = Linking.createURL("/payos/return");
+  const { returnUrl, cancelUrl } = getPayOsRedirectUrls();
 
-  /** Một số cổng chỉ thích mô tả ngắn — giữ ASCII tối đa 9 ký tự */
-  const description = "CastNow";
+  /** Nội dung thanh toán PayOS (QR / app ngân hàng): ASCII + mã để đối chiếu với PayOS & ví. */
+  const description = `CastNow ${orderCode}`;
 
   await registerPayOsTopupSession(userId, orderCode, amountVnd);
 
@@ -54,9 +92,7 @@ export async function runPayOsWalletTopUp(userId: string, amountVnd: number): Pr
     cancelUrl,
   });
 
-  await WebBrowser.openAuthSessionAsync(checkoutUrl, returnUrl).catch(async () => {
-    await WebBrowser.openBrowserAsync(checkoutUrl);
-  });
+  await openPayOsCheckoutPage(checkoutUrl, returnUrl);
 
   WebBrowser.maybeCompleteAuthSession();
 

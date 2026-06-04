@@ -1,5 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { emulatorPerformanceModeActive } from '@/lib/runtimeTargets';
+import { suppressWorkerAccountNavToOrders } from '@/lib/workerAccountDeepLinkGuard';
+import { vnCitiesEquivalent } from '@/lib/vnCityMatch';
+import { rootNavigationRef } from '@/navigation/rootNavigationRef';
 import React, {
     createContext,
     useCallback,
@@ -8,15 +11,10 @@ import React, {
     useRef,
     useState,
 } from 'react';
-import {
-  Animated,
-  InteractionManager,
-  Platform,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { InteractionManager, Platform } from 'react-native';
+import { useAppMode } from './AppModeContext';
+import { useCustomerNotificationFeed } from './CustomerNotificationFeedContext';
+import { useMarketplace } from './MarketplaceContext';
 import { useUser } from './UserContext';
 
 // Conditionally import native-only modules
@@ -30,7 +28,32 @@ if (Platform.OS !== 'web') {
   Device = require('expo-device');
   Constants = require('expo-constants').default;
   /* eslint-enable @typescript-eslint/no-require-imports */
+}
 
+function isNewCastingPushData(data: Record<string, unknown> | undefined): boolean {
+  if (!data) return false;
+  if (data.event_type === "new_job") return true;
+  if (typeof data.jobId === "string" && data.jobId.trim().length > 0) return true;
+  return false;
+}
+
+function pushDataFromNotificationContent(data: unknown): Record<string, unknown> {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    return data as Record<string, unknown>;
+  }
+  return {};
+}
+
+function runWhenNavigationReady(fn: () => void, attempt = 0): void {
+  if (rootNavigationRef.isReady()) {
+    fn();
+    return;
+  }
+  if (attempt >= 28) return;
+  setTimeout(() => runWhenNavigationReady(fn, attempt + 1), 120);
+}
+
+if (Platform.OS !== 'web') {
   // ─── Configure notification behavior (native only) ──────────────────
   Notifications!.setNotificationHandler({
     handleNotification: async () => ({
@@ -44,12 +67,6 @@ if (Platform.OS !== 'web') {
 }
 
 // ─── Types ────────────────────────────────────────────────────────────
-interface InAppBanner {
-  title: string;
-  body: string;
-  type?: string;
-}
-
 interface NotificationContextType {
   expoPushToken: string | null;
   /** Total unread count – updated every time a notification arrives */
@@ -115,13 +132,25 @@ async function registerForPushNotificationsAsync(): Promise<string | null> {
 
 // ─── Helper: save token to Supabase profiles ─────────────────────────
 async function savePushTokenToProfile(uid: string, token: string) {
-  const { error } = await supabase
-    .from('profiles')
-    .update({ push_token: token })
-    .eq('id', uid);
+  /** Custom phone auth dùng anon — RLS không cho UPDATE trực tiếp `profiles`; dùng RPC security definer. */
+  const { error } = await supabase.rpc('app_set_push_token', {
+    p_user_id: uid,
+    p_token: token,
+  });
   if (error) {
     console.warn('[Notifications] Failed to save push token:', error.message);
   }
+}
+
+function expoPushDataStrings(data?: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!data) return out;
+  for (const [k, v] of Object.entries(data)) {
+    if (typeof v === "string") out[k] = v;
+    else if (v === null || v === undefined) out[k] = "";
+    else out[k] = JSON.stringify(v);
+  }
+  return out;
 }
 
 // ─── Helper: send push via Expo Push API ──────────────────────────────
@@ -143,7 +172,8 @@ export async function sendPushNotification(
       sound: 'default',
       title,
       body,
-      data: data ?? {},
+      channelId: 'default',
+      data: expoPushDataStrings(data),
     }),
   });
 }
@@ -193,7 +223,8 @@ export async function sendPushToUsers(
     sound: 'default' as const,
     title,
     body,
-    data: data ?? {},
+    channelId: 'default' as const,
+    data: expoPushDataStrings(data),
   }));
 
   // Send in chunks of 100
@@ -211,103 +242,6 @@ export async function sendPushToUsers(
   }
 }
 
-// ─── In-App Notification Banner ──────────────────────────────────────
-function InAppBannerView({
-  banner,
-  onDismiss,
-}: {
-  banner: InAppBanner;
-  onDismiss: () => void;
-}) {
-  const translateY = useRef(new Animated.Value(-100)).current;
-
-  useEffect(() => {
-    Animated.spring(translateY, {
-      toValue: 0,
-      useNativeDriver: true,
-      tension: 80,
-      friction: 12,
-    }).start();
-
-    const timer = setTimeout(() => {
-      Animated.timing(translateY, {
-        toValue: -100,
-        duration: 300,
-        useNativeDriver: true,
-      }).start(() => onDismiss());
-    }, 4000);
-
-    return () => clearTimeout(timer);
-  }, [translateY, onDismiss]);
-
-  return (
-    <Animated.View
-      style={[bannerStyles.container, { transform: [{ translateY }] }]}
-    >
-      <TouchableOpacity
-        style={bannerStyles.content}
-        activeOpacity={0.9}
-        onPress={onDismiss}
-      >
-        <Text style={bannerStyles.icon}>🔔</Text>
-        <View style={bannerStyles.textWrap}>
-          <Text style={bannerStyles.title} numberOfLines={1}>
-            {banner.title}
-          </Text>
-          <Text style={bannerStyles.body} numberOfLines={2}>
-            {banner.body}
-          </Text>
-        </View>
-      </TouchableOpacity>
-    </Animated.View>
-  );
-}
-
-const bannerStyles = StyleSheet.create({
-  container: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 9999,
-    paddingTop: Platform.OS === 'ios' ? 50 : 30,
-    paddingHorizontal: 12,
-  },
-  content: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-    borderWidth: 1,
-    borderColor: '#E3E8E1',
-  },
-  icon: {
-    fontSize: 24,
-    marginRight: 12,
-  },
-  textWrap: {
-    flex: 1,
-  },
-  title: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#171717',
-    marginBottom: 2,
-  },
-  body: {
-    fontSize: 13,
-    color: '#60666D',
-    lineHeight: 18,
-  },
-});
-
 // ─── Provider ─────────────────────────────────────────────────────────
 export function NotificationProvider({
   children,
@@ -317,8 +251,6 @@ export function NotificationProvider({
   const { user } = useUser();
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [banner, setBanner] = useState<InAppBanner | null>(null);
-
   const notificationListener = useRef<{ remove: () => void } | null>(null);
   const responseListener = useRef<{ remove: () => void } | null>(null);
   /** Mỗi lần đăng ký realtime dùng topic khác — Supabase client tái dùng topic cũ; kênh đã subscribe sẽ không `.on()` được `postgres_changes` thêm. */
@@ -334,32 +266,85 @@ export function NotificationProvider({
       return;
     }
 
-    let query = supabase
+    const { count: personalCount, error: personalErr } = await supabase
       .from('app_notifications')
       .select('id', { count: 'exact', head: true })
       .is('read_at', null)
       .eq('target_user_id', userId);
 
-    if (city) {
-      const escapedCity = city.replace(/,/g, '\\,');
-      query = supabase
-        .from('app_notifications')
-        .select('id', { count: 'exact', head: true })
-        .is('read_at', null)
-        .or(`target_user_id.eq.${userId},target_city.eq.${escapedCity}`);
-    }
-
-    const { count, error } = await query;
-    if (error) {
+    if (personalErr) {
       return;
     }
-    if (count != null) {
-      setUnreadCount(count);
+
+    let broadcastUnread = 0;
+    if (city) {
+      const { data: broadcastRows, error: broadcastErr } = await supabase
+        .from('app_notifications')
+        .select('id, target_city')
+        .is('read_at', null)
+        .is('target_user_id', null)
+        .not('target_city', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      if (!broadcastErr && broadcastRows?.length) {
+        broadcastUnread = broadcastRows.filter(
+          (r) => r.target_city != null && vnCitiesEquivalent(String(r.target_city), city),
+        ).length;
+      }
     }
+
+    setUnreadCount((personalCount ?? 0) + broadcastUnread);
   }, [user?.authUid, user?.selectedCity, user?.workingCity]);
 
   const refreshUnreadCountRef = useRef(refreshUnreadCount);
   refreshUnreadCountRef.current = refreshUnreadCount;
+
+  const { refreshMarketplaceRemote } = useMarketplace();
+  const { refreshRemote: refreshCustomerNotificationFeed } = useCustomerNotificationFeed();
+  const { isWorkerEnabled, setMode } = useAppMode();
+  const processedNotificationOpenKeysRef = useRef<Set<string>>(new Set());
+
+  const refreshCustomerFeedRef = useRef(refreshCustomerNotificationFeed);
+  refreshCustomerFeedRef.current = refreshCustomerNotificationFeed;
+
+  const onCastingNotificationOpened = useCallback(
+    async (response: import("expo-notifications").NotificationResponse) => {
+      const id = response.notification.request.identifier;
+      const date = response.notification.date;
+      const dedupe = `${id}:${String(date)}`;
+      if (processedNotificationOpenKeysRef.current.has(dedupe)) return;
+      processedNotificationOpenKeysRef.current.add(dedupe);
+      if (processedNotificationOpenKeysRef.current.size > 16) {
+        processedNotificationOpenKeysRef.current.clear();
+      }
+
+      const data = pushDataFromNotificationContent(response.notification.request.content.data);
+
+      await refreshMarketplaceRemote();
+      await refreshUnreadCount();
+      void refreshCustomerFeedRef.current();
+
+      if (!isWorkerEnabled || !isNewCastingPushData(data)) return;
+
+      suppressWorkerAccountNavToOrders(3500);
+      await setMode("worker");
+
+      const jobId = typeof data.jobId === "string" ? data.jobId.trim() : "";
+
+      InteractionManager.runAfterInteractions(() => {
+        runWhenNavigationReady(() => {
+          if (!rootNavigationRef.isReady()) return;
+          if (jobId) {
+            rootNavigationRef.navigate("Activity", { openJobId: jobId });
+          } else {
+            rootNavigationRef.navigate("Home", { screen: "HomeMain" });
+          }
+        });
+      });
+    },
+    [isWorkerEnabled, setMode, refreshMarketplaceRemote, refreshUnreadCount],
+  );
 
   // Register push token when user logs in (emulator: không gọi native để giảm work + log Metro)
   useEffect(() => {
@@ -388,24 +373,19 @@ export function NotificationProvider({
     if (emulatorPerformanceModeActive()) return;
 
     notificationListener.current =
-      Notifications.addNotificationReceivedListener((notification) => {
-        const { title, body } = notification.request.content;
-        // Show in-app banner
-        if (title || body) {
-          setBanner({
-            title: title ?? '',
-            body: body ?? '',
-          });
+      Notifications.addNotificationReceivedListener((event) => {
+        void refreshUnreadCountRef.current();
+        void refreshCustomerFeedRef.current();
+        const data = pushDataFromNotificationContent(event.request.content.data);
+        if (isNewCastingPushData(data)) {
+          void refreshMarketplaceRemote();
         }
-        // Bump unread count
-        refreshUnreadCount();
       });
 
     // Listen for user tapping on notification
     responseListener.current =
-      Notifications.addNotificationResponseReceivedListener((_response) => {
-        // You can navigate to specific screens based on notification data here
-        refreshUnreadCount();
+      Notifications.addNotificationResponseReceivedListener((response) => {
+        void onCastingNotificationOpened(response);
       });
 
     return () => {
@@ -416,7 +396,30 @@ export function NotificationProvider({
         responseListener.current.remove();
       }
     };
-  }, [refreshUnreadCount]);
+  }, [refreshMarketplaceRemote, onCastingNotificationOpened]);
+
+  // Cold start / killed state: mở app từ thông báo — `getLastNotificationResponseAsync` (listener có thể không chạy).
+  useEffect(() => {
+    if (Platform.OS === "web" || !Notifications) return;
+    if (emulatorPerformanceModeActive()) return;
+    if (!user?.authUid) return;
+
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      void Notifications.getLastNotificationResponseAsync().then((response) => {
+        if (cancelled || !response) return;
+        const d = response.notification.date;
+        const ms =
+          typeof d === "number" && d < 2_000_000_000_000 ? d * 1000 : typeof d === "number" ? d : Date.now();
+        if (Date.now() - ms > 120_000) return;
+        void onCastingNotificationOpened(response);
+      });
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [user?.authUid, onCastingNotificationOpened]);
 
   // Initial unread: emulator hoãn 8s — tránh HEAD count app_notifications chồng snapshot marketplace
   useEffect(() => {
@@ -464,12 +467,9 @@ export function NotificationProvider({
             table: 'app_notifications',
             filter: `target_user_id=eq.${userId}`,
           },
-          (payload) => {
-            const row = payload.new as { title?: string; body?: string };
-            if (row?.title || row?.body) {
-              setBanner({ title: row.title ?? '', body: row.body ?? '' });
-            }
+          () => {
             void refreshUnreadCountRef.current();
+            void refreshCustomerFeedRef.current();
           },
         )
         .subscribe();
@@ -488,12 +488,6 @@ export function NotificationProvider({
       value={{ expoPushToken, unreadCount, refreshUnreadCount }}
     >
       {children}
-      {banner && (
-        <InAppBannerView
-          banner={banner}
-          onDismiss={() => setBanner(null)}
-        />
-      )}
     </NotificationContext.Provider>
   );
 }

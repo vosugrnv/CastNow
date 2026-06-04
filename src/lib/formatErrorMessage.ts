@@ -9,6 +9,9 @@ export function formatErrorMessage(err: unknown): string {
 
   if (err instanceof Error) {
     const m = (err as Error).message;
+    if (typeof m === "string" && /network request failed/i.test(m)) {
+      return "Không kết nối được máy chủ. Kiểm tra Wi‑Fi/4G và cấu hình Supabase (EXPO_PUBLIC_SUPABASE_URL trong .env), rồi thử lại.";
+    }
     if (typeof m === "string" && m.trim()) return m.trim();
     if (m != null && typeof m === "object") return formatErrorMessage(m);
     return (err as Error).name || "Lỗi không xác định";

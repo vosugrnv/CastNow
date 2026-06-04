@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -12,6 +12,7 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../../contexts/LocaleContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
 import {
   workerColors as C,
@@ -32,24 +33,32 @@ const services = [
   "Vận chuyển",
   "Công nghệ",
 ];
-const scheduleOptions: { id: NonNullable<OrdersFilterValue["scheduleWindow"]>; label: string }[] = [
-  { id: "any", label: "Tất cả" },
-  { id: "today", label: "Hôm nay" },
-  { id: "tomorrow", label: "Ngày mai" },
-  { id: "thisWeek", label: "Trong tuần" },
-];
-
-const budgetPresets = [
-  { min: 0, max: 200000, label: "Dưới 200k" },
-  { min: 200000, max: 500000, label: "200k - 500k" },
-  { min: 500000, max: 1000000, label: "500k - 1tr" },
-  { min: 1000000, max: 999_999_999, label: "Trên 1tr" },
-];
-
 export default function WorkerOrdersFilterScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const { t } = useLocale();
   const route = useRoute<WorkerStackRouteProp<"WorkerOrdersFilter">>();
+
+  const scheduleOptions: { id: NonNullable<OrdersFilterValue["scheduleWindow"]>; label: string }[] =
+    useMemo(
+      () => [
+        { id: "any", label: t("worker.ordersFilter.scheduleAny") },
+        { id: "today", label: t("worker.ordersFilter.scheduleToday") },
+        { id: "tomorrow", label: t("worker.ordersFilter.scheduleTomorrow") },
+        { id: "thisWeek", label: t("worker.ordersFilter.scheduleWeek") },
+      ],
+      [t],
+    );
+
+  const budgetPresets = useMemo(
+    () => [
+      { min: 0, max: 200000, label: t("worker.ordersFilter.budgetUnder200") },
+      { min: 200000, max: 500000, label: t("worker.ordersFilter.budget200to500") },
+      { min: 500000, max: 1000000, label: t("worker.ordersFilter.budget500to1m") },
+      { min: 1000000, max: 999_999_999, label: t("worker.ordersFilter.budgetOver1m") },
+    ],
+    [t],
+  );
   const initial = route.params?.initial;
 
   const [city, setCity] = useState<string | undefined>(initial?.city);
@@ -81,9 +90,9 @@ export default function WorkerOrdersFilterScreen() {
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Bộ lọc đơn hàng"
-        subtitle="Lọc đúng tệp việc bạn muốn nhận."
-        rightLabel="Đặt lại"
+        title={t("worker.ordersFilter.title")}
+        subtitle={t("worker.ordersFilter.subtitle")}
+        rightLabel={t("worker.ordersFilter.reset")}
         onRightPress={reset}
       />
 
@@ -91,7 +100,7 @@ export default function WorkerOrdersFilterScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 100 }]}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.sectionTitle}>Khu vực</Text>
+        <Text style={styles.sectionTitle}>{t("worker.ordersFilter.sectionArea")}</Text>
         <View style={styles.chipRow}>
           {cities.map((c) => {
             const active = c === city;
@@ -107,7 +116,7 @@ export default function WorkerOrdersFilterScreen() {
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>Nhóm dịch vụ</Text>
+        <Text style={styles.sectionTitle}>{t("worker.ordersFilter.sectionService")}</Text>
         <View style={styles.chipRow}>
           {services.map((s) => {
             const active = s === service;
@@ -123,7 +132,7 @@ export default function WorkerOrdersFilterScreen() {
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>Lịch nhận việc</Text>
+        <Text style={styles.sectionTitle}>{t("worker.ordersFilter.sectionSchedule")}</Text>
         <View style={styles.chipRow}>
           {scheduleOptions.map((o) => {
             const active = o.id === scheduleWindow;
@@ -141,7 +150,7 @@ export default function WorkerOrdersFilterScreen() {
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>Ngân sách của khách</Text>
+        <Text style={styles.sectionTitle}>{t("worker.ordersFilter.sectionBudget")}</Text>
         <View style={styles.chipRow}>
           {budgetPresets.map((b) => {
             const active = Number(minBudget) === b.min && Number(maxBudget) === b.max;
@@ -169,10 +178,10 @@ export default function WorkerOrdersFilterScreen() {
 
         <View style={styles.budgetRow}>
           <View style={styles.budgetField}>
-            <Text style={styles.budgetLabel}>Tối thiểu</Text>
+            <Text style={styles.budgetLabel}>{t("worker.ordersFilter.budgetMin")}</Text>
             <TextInput
               value={minBudget}
-              onChangeText={(t) => setMinBudget(t.replace(/[^\d]/g, ""))}
+              onChangeText={(val) => setMinBudget(val.replace(/[^\d]/g, ""))}
               keyboardType="numeric"
               placeholder="0"
               placeholderTextColor={C.textSubtle}
@@ -180,12 +189,12 @@ export default function WorkerOrdersFilterScreen() {
             />
           </View>
           <View style={styles.budgetField}>
-            <Text style={styles.budgetLabel}>Tối đa</Text>
+            <Text style={styles.budgetLabel}>{t("worker.ordersFilter.budgetMax")}</Text>
             <TextInput
               value={maxBudget}
-              onChangeText={(t) => setMaxBudget(t.replace(/[^\d]/g, ""))}
+              onChangeText={(val) => setMaxBudget(val.replace(/[^\d]/g, ""))}
               keyboardType="numeric"
-              placeholder="Không giới hạn"
+              placeholder={t("worker.ordersFilter.budgetUnlimited")}
               placeholderTextColor={C.textSubtle}
               style={styles.budgetInput}
             />
@@ -197,10 +206,8 @@ export default function WorkerOrdersFilterScreen() {
             <MaterialCommunityIcons name="lightning-bolt-outline" size={20} color={C.primary} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.switchTitle}>Chỉ hiển thị việc đang mở</Text>
-            <Text style={styles.switchSub}>
-              Bỏ qua các đơn đã chốt thợ khác để tiết kiệm thời gian.
-            </Text>
+            <Text style={styles.switchTitle}>{t("worker.ordersFilter.openOnlyTitle")}</Text>
+            <Text style={styles.switchSub}>{t("worker.ordersFilter.openOnlySub")}</Text>
           </View>
           <Switch
             value={onlyOnline}
@@ -213,11 +220,11 @@ export default function WorkerOrdersFilterScreen() {
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
         <Pressable style={[styles.footerBtn, styles.footerSecondary]} onPress={() => navigation.goBack()}>
-          <Text style={styles.footerSecondaryText}>Huỷ</Text>
+          <Text style={styles.footerSecondaryText}>{t("common.cancel")}</Text>
         </Pressable>
         <Pressable style={[styles.footerBtn, styles.footerPrimary]} onPress={apply}>
           <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-          <Text style={styles.footerPrimaryText}>Áp dụng bộ lọc</Text>
+          <Text style={styles.footerPrimaryText}>{t("worker.ordersFilter.apply")}</Text>
         </Pressable>
       </View>
     </View>

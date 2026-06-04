@@ -18,6 +18,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { WalletTransaction } from "../lib/supabaseService";
 import { getCustomerWalletSummary, listCustomerWalletTransactions } from "../lib/supabaseService";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
+import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
 import { castnowCustomer } from "../theme/customerTheme";
 
@@ -37,39 +38,10 @@ const C = {
 
 type TabKey = "account" | "cards" | "history";
 
-const TABS: { key: TabKey; label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap }[] = [
-  { key: "account", label: "Tài khoản", icon: "wallet-outline" },
-  { key: "cards", label: "Danh sách thẻ", icon: "credit-card-outline" },
-  { key: "history", label: "Lịch sử", icon: "text-box-outline" },
-];
-
 const CREDIT_TYPES = new Set(["topup", "booking_income", "refund", "adjustment"]);
 
 function formatVnd(n: number): string {
   return new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.round(n))) + " đ";
-}
-
-function txTypeLabelVi(txType: string): string {
-  const map: Record<string, string> = {
-    topup: "Nạp tiền",
-    booking_payment: "Thanh toán đơn hàng",
-    booking_income: "Thu nhập đơn hàng",
-    withdrawal: "Rút tiền",
-    refund: "Hoàn tiền",
-    adjustment: "Điều chỉnh số dư",
-  };
-  return map[txType] ?? txType.replace(/_/g, " ");
-}
-
-function statusLabelVi(status: string): string {
-  const map: Record<string, string> = {
-    succeeded: "Thành công",
-    pending: "Đang xử lý",
-    processing: "Đang xử lý",
-    failed: "Thất bại",
-    cancelled: "Đã huỷ",
-  };
-  return map[status] ?? status;
 }
 
 function signedMoneyParts(tx: WalletTransaction): { sign: "+" | "−"; amount: number; positive: boolean } {
@@ -84,9 +56,39 @@ function signedMoneyParts(tx: WalletTransaction): { sign: "+" | "−"; amount: n
 }
 
 export default function TPayScreen() {
+  const { t } = useLocale();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const route = useRoute<RouteProp<AccountStackParamList, "TPay">>();
   const { user } = useUser();
+
+  const tabs: { key: TabKey; label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap }[] = [
+    { key: "account", label: t("wallet.tabAccount"), icon: "wallet-outline" },
+    { key: "cards", label: t("wallet.tabCards"), icon: "credit-card-outline" },
+    { key: "history", label: t("wallet.tabHistory"), icon: "text-box-outline" },
+  ];
+
+  const txTypeLabel = (txType: string) => {
+    const map: Record<string, string> = {
+      topup: t("wallet.tx.topup"),
+      booking_payment: t("wallet.tx.bookingPayment"),
+      booking_income: t("wallet.tx.bookingIncome"),
+      withdrawal: t("wallet.tx.withdrawal"),
+      refund: t("wallet.tx.refund"),
+      adjustment: t("wallet.tx.adjustment"),
+    };
+    return map[txType] ?? txType.replace(/_/g, " ");
+  };
+
+  const statusLabel = (status: string) => {
+    const map: Record<string, string> = {
+      succeeded: t("wallet.status.succeeded"),
+      pending: t("wallet.status.pending"),
+      processing: t("wallet.status.pending"),
+      failed: t("wallet.status.failed"),
+      cancelled: t("wallet.status.cancelled"),
+    };
+    return map[status] ?? status;
+  };
 
   const initialTab = route.params?.initialTab ?? "account";
   const [tab, setTab] = useState<TabKey>(initialTab);
@@ -153,7 +155,7 @@ export default function TPayScreen() {
   }, [uid, load]);
 
   const comingSoon = (title: string) => {
-    Alert.alert(title, "Tính năng sẽ được bổ sung trong bản cập nhật tiếp theo.");
+    Alert.alert(title, t("wallet.comingSoonMsg"));
   };
 
   const openTopUp = () => {
@@ -167,12 +169,12 @@ export default function TPayScreen() {
           <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.headerIconBtn}>
             <Ionicons name="chevron-back" size={26} color={C.text} />
           </Pressable>
-          <Text style={styles.headerTitle}>Ví CastNow</Text>
+          <Text style={styles.headerTitle}>{t("wallet.title")}</Text>
           <View style={styles.headerIconBtn} />
         </View>
         <View style={styles.centerEmpty}>
-          <Text style={styles.emptyTitle}>Cần đăng nhập</Text>
-          <Text style={styles.emptySub}>Đăng nhập để xem ví và lịch sử giao dịch.</Text>
+          <Text style={styles.emptyTitle}>{t("wallet.needLoginTitle")}</Text>
+          <Text style={styles.emptySub}>{t("wallet.needLoginSub")}</Text>
         </View>
       </SafeAreaView>
     );
@@ -184,7 +186,7 @@ export default function TPayScreen() {
         <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.headerIconBtn}>
           <Ionicons name="chevron-back" size={26} color={C.text} />
         </Pressable>
-        <Text style={styles.headerTitle}>Ví CastNow</Text>
+        <Text style={styles.headerTitle}>{t("wallet.title")}</Text>
         <View style={styles.headerIconBtn} />
       </View>
 
@@ -194,22 +196,22 @@ export default function TPayScreen() {
         contentContainerStyle={styles.tabRow}
         style={styles.tabScroll}
       >
-        {TABS.map((t) => {
-          const active = tab === t.key;
+        {tabs.map((tabItem) => {
+          const active = tab === tabItem.key;
           return (
             <Pressable
-              key={t.key}
-              onPress={() => setTab(t.key)}
+              key={tabItem.key}
+              onPress={() => setTab(tabItem.key)}
               style={[styles.tabPill, active ? styles.tabPillActive : styles.tabPillInactive]}
             >
               <MaterialCommunityIcons
-                name={t.icon}
+                name={tabItem.icon}
                 size={18}
                 color={active ? "#FFFFFF" : C.muted}
                 style={styles.tabIcon}
               />
               <Text style={[styles.tabLabel, active && styles.tabLabelActive]} numberOfLines={1}>
-                {t.label}
+                {tabItem.label}
               </Text>
             </Pressable>
           );
@@ -236,7 +238,7 @@ export default function TPayScreen() {
                       <MaterialCommunityIcons name="account-circle" size={22} color={C.green} />
                     </View>
                     <View>
-                      <Text style={styles.balanceCaption}>Số tiền trong tài khoản</Text>
+                      <Text style={styles.balanceCaption}>{t("wallet.balanceCaption")}</Text>
                       <Text style={styles.balanceAmount}>{formatVnd(summary.availableBalance)}</Text>
                     </View>
                   </View>
@@ -246,7 +248,7 @@ export default function TPayScreen() {
                 </View>
                 <View style={styles.cardDivider} />
                 <Pressable style={styles.actionRow} onPress={openTopUp}>
-                  <Text style={styles.actionLink}>Nạp tiền</Text>
+                  <Text style={styles.actionLink}>{t("wallet.topUp")}</Text>
                   <Ionicons name="chevron-forward" size={18} color={C.green} />
                 </Pressable>
               </View>
@@ -254,16 +256,16 @@ export default function TPayScreen() {
               <View style={[styles.balanceCard, styles.cardSecond]}>
                 <View style={styles.balanceTop}>
                   <View style={styles.flex1}>
-                    <Text style={styles.cardBoldTitle}>Thẻ Visa/Master</Text>
-                    <Text style={styles.cardDesc}>Thêm thẻ để thanh toán được dễ dàng hơn.</Text>
+                    <Text style={styles.cardBoldTitle}>{t("wallet.cardTitle")}</Text>
+                    <Text style={styles.cardDesc}>{t("wallet.cardDesc")}</Text>
                   </View>
                   <View style={styles.visaStripe}>
                     <Text style={styles.visaTxt}>VISA</Text>
                   </View>
                 </View>
                 <View style={styles.cardDivider} />
-                <Pressable style={styles.actionRow} onPress={() => comingSoon("Thêm thẻ")}>
-                  <Text style={styles.actionLink}>Thêm thẻ</Text>
+                <Pressable style={styles.actionRow} onPress={() => comingSoon(t("wallet.addCard"))}>
+                  <Text style={styles.actionLink}>{t("wallet.addCard")}</Text>
                   <Ionicons name="chevron-forward" size={18} color={C.green} />
                 </Pressable>
               </View>
@@ -273,8 +275,8 @@ export default function TPayScreen() {
           {tab === "cards" ? (
             <View style={styles.emptyPanel}>
               <MaterialCommunityIcons name="credit-card-off-outline" size={72} color="#D1D5DB" />
-              <Text style={styles.emptyTitle}>Chưa có thẻ</Text>
-              <Text style={styles.emptySub}>Thêm thẻ ngân hàng để thanh toán nhanh hơn.</Text>
+              <Text style={styles.emptyTitle}>{t("wallet.noCardsTitle")}</Text>
+              <Text style={styles.emptySub}>{t("wallet.noCardsSub")}</Text>
             </View>
           ) : null}
 
@@ -287,10 +289,8 @@ export default function TPayScreen() {
                   </Text>
                   <Text style={styles.fly}>˙˙</Text>
                 </View>
-                <Text style={styles.emptyTitle}>Danh sách giao dịch trống.</Text>
-                <Text style={styles.emptySub}>
-                  Hãy đặt lịch chụp và dùng ví để trải nghiệm thanh toán tiện lợi trên CastNow nhé!
-                </Text>
+                <Text style={styles.emptyTitle}>{t("wallet.historyEmptyTitle")}</Text>
+                <Text style={styles.emptySub}>{t("wallet.historyEmptySub")}</Text>
               </View>
             ) : (
               <View style={styles.txCard}>
@@ -301,7 +301,7 @@ export default function TPayScreen() {
                       {idx > 0 ? <View style={styles.cardDividerLight} /> : null}
                       <View style={styles.txRow}>
                         <View style={styles.flex1}>
-                          <Text style={styles.txTitle}>{txTypeLabelVi(tx.txType)}</Text>
+                          <Text style={styles.txTitle}>{txTypeLabel(tx.txType)}</Text>
                           <Text style={styles.txMeta}>
                             {new Date(tx.createdAt).toLocaleString("vi-VN", {
                               day: "2-digit",
@@ -317,7 +317,7 @@ export default function TPayScreen() {
                             </Text>
                           ) : null}
                           <View style={[styles.statusPill, statusPillStyle(tx.status)]}>
-                            <Text style={styles.statusTxt}>{statusLabelVi(tx.status)}</Text>
+                            <Text style={styles.statusTxt}>{statusLabel(tx.status)}</Text>
                           </View>
                         </View>
                         <Text style={[styles.txMoney, positive ? styles.txMoneyIn : styles.txMoneyOut]}>

@@ -21,6 +21,38 @@ Chạy lần lượt theo số trong tên file:
   016_castnow_promotions_copy.sql
   017_booking_partner_type_partner_registration.sql
   018_app_service_reset_phone_password.sql — đặt lại mật khẩu app_users (chỉ service_role; gọi qua Edge Function phone-password-reset)
+  019_marketplace_escrow_job_code.sql   — mã đơn 10 ký tự, ngân sách, tạm giữ ví, quyết toán 80/20
+  020_partner_registration_no_cccd.sql  — đăng ký đối tác: không bắt buộc CCCD / ảnh CCCD
+  021_job_content_translations.sql        — cột dịch EN cho tin casting + RPC app_update_job_translations
+  022_min_amount_50k_vnd.sql              — tối thiểu 50.000đ: nạp PayOS + RPC đăng ký phiên
+  023_app_set_push_token_rpc.sql          — RPC lưu profiles.push_token (anon + custom phone auth; fix push_token NULL)
+  024_grant_anon_job_translations_rpc.sql — GRANT anon cho app_update_job_translations (app gọi RPC bằng anon key)
+  025_marketplace_realtime_publication.sql — thêm bảng marketplace vào publication supabase_realtime (chat/job realtime)
+  026_marketplace_partner_fee_selection.sql — đăng tin không escrow; chọn đối tác → chờ phí 20%% ví đối tác (tối thiểu 200k); hoàn thành không cộng ví đối tác (tin mới)
+  027_worker_work_portfolio_urls.sql — cột album ảnh công việc (URL) trên worker_profiles
+  028_marketplace_bid_submit_wallet_fee.sql — chào giá: ví ≥ 200k + phí 20% quote; trừ phí khi gửi; hoàn phí khi từ chối; xác nhận nhận việc không trừ lần 2 nếu đã trả
+  029_marketplace_bids_rls_legacy_confirm_wallet.sql — RLS bid chỉ SELECT; legacy xác nhận: ví ≥ phí + 200k trước khi trừ phí
+  030_app_get_user_profile_partner_registration_kind.sql — app_get_user_profile: partner_application + registration_kind (mẫu ảnh / nhiếp ảnh gia)
+  031_marketplace_partner_fee_first_job.sql — phí casting: đơn đầu không sàn ví khi nhận việc (có thể âm); từ đơn 2 ví ≥ 300k; chào giá đơn đầu chỉ trừ 20%%
+  032_marketplace_fee_on_confirm_only.sql — chào giá không trừ ví; phí 20%% chỉ trừ khi đối tác xác nhận nhận việc (đơn đầu cho âm; từ đơn 2 cần ≥300k trước khi trừ)
+  033_marketplace_auto_assign_when_wallet_over_300k.sql — khi khách chọn đối tác: tự trừ phí 20%% và chốt đơn nếu đủ điều kiện ví (đơn đầu luôn; từ đơn 2 ví ≥300k); chỉ giữ «chờ phí» nếu chưa đủ ngưỡng
+  034_app_partner_public_profile_portfolio_rpc.sql — RPC đọc hồ sơ công khai đối tác + lưu album work_portfolio_urls (anon / custom auth)
+  035_partner_support_tickets.sql — bảng + RPC app_create_partner_support_ticket (phiếu hỗ trợ Partner từ app)
+  036_user_addresses_note.sql — cột ghi chú địa chỉ (note) trên user_addresses
+  037_worker_profiles_partner_casting_area.sql — JSON khu vực casting (phường/xã) để notify khớp app
+  038_marketplace_customer_cancel_selection_wait.sql — cột partner_fee_waiting_since; khách huỷ chốt sau 15 phút khi chờ ví/phí
+  039_payos_wallet_tx_note_order_code.sql — ghi chú giao dịch ví nạp PayOS kèm mã đơn (đối chiếu nội dung thanh toán)
+  040_wallet_balance_app_notifications.sql — thông báo khi biến động số dư ví; realtime INSERT app_notifications
+
+Sau migration 021 — deploy Edge (máy dev):
+  npm run deploy:translate-content
+  (tuỳ chọn) npm run backfill:job-translations — cần SUPABASE_SERVICE_ROLE_KEY trong .env
+  Chi tiết: scripts/HUONG_DAN_DEPLOY_TRANSLATE.txt
+
+Push (Expo): deploy Edge `expo-push-notify` + Database Webhook INSERT `app_notifications`:
+  - Thêm NOTIFY_PUSH_WEBHOOK_SECRET vào .env (chuỗi ngẫu nhiên).
+  - npm run deploy:expo-push-notify
+  - Chi tiết: scripts/HUONG_DAN_EXPO_PUSH.txt
 
 Dashboard: Authentication → Providers → Email → tắt "Confirm email" (dev) nếu dùng fallback Auth trong app.
 

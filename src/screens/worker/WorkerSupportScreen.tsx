@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Linking,
   Pressable,
@@ -12,7 +13,12 @@ import {
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../../contexts/LocaleContext";
+import { useUser } from "../../contexts/UserContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
+import { createPartnerSupportTicket } from "../../lib/supabaseService";
+import { formatErrorMessage } from "../../lib/formatErrorMessage";
+import { isSupabaseConfigured } from "../../lib/supabase";
 import {
   workerColors as C,
   workerRadius,
@@ -31,107 +37,181 @@ type Channel = {
 
 type Faq = { id: string; q: string; a: string };
 
-const faqs: Faq[] = [
-  {
-    id: "f1",
-    q: "Sao tôi không nhận được việc mới?",
-    a: "Hãy đảm bảo trạng thái Online đang bật, đã chọn đúng khu vực làm việc, và hồ sơ Partner đã được duyệt. Tỷ lệ huỷ cao hoặc đánh giá thấp có thể khiến hệ thống ưu tiên thợ khác.",
-  },
-  {
-    id: "f2",
-    q: "Cách báo giá để khách dễ chốt?",
-    a: "Báo giá rõ ràng theo khối lượng việc, thêm lời nhắn ngắn về phương án và thời gian có mặt. Tham khảo giá thị trường hiển thị trong màn chào giá.",
-  },
-  {
-    id: "f3",
-    q: "Tiền chốt đơn được tất toán khi nào?",
-    a: "Tiền sẽ chuyển vào ví Partner ngay khi khách bấm xác nhận hoàn thành. Phần còn chờ tất toán hiển thị ở trang Ví.",
-  },
-  {
-    id: "f4",
-    q: "Khách không xác nhận hoàn thành thì sao?",
-    a: "Sau 24 giờ kể từ thời điểm bạn báo hoàn thành, hệ thống sẽ tự động tất toán nếu không có khiếu nại. Bạn có thể chủ động liên hệ CSKH để hỗ trợ.",
-  },
-  {
-    id: "f5",
-    q: "Làm sao rút tiền nhanh nhất?",
-    a: "Vào trang Ví → Rút tiền, chọn ngân hàng đã liên kết. Lệnh rút thực hiện trong 1-2 giờ làm việc.",
-  },
-];
-
 export default function WorkerSupportScreen() {
   const insets = useSafeAreaInsets();
+  const { t, locale } = useLocale();
+  const { user } = useUser();
+  const scrollRef = useRef<ScrollView>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [issue, setIssue] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  const channels: Channel[] = [
-    {
-      id: "hotline",
-      label: "Hotline 24/7",
-      description: "1900 9999",
-      icon: "phone-in-talk-outline",
-      tint: "#0D9488",
-      soft: "#CCFBF1",
-      action: () => {
-        Linking.openURL("tel:19009999").catch(() => {});
-      },
-    },
-    {
-      id: "zalo",
-      label: "Zalo Partner",
-      description: "Nhắn tin với CSKH",
-      icon: "chat-processing-outline",
-      tint: "#0EA5E9",
-      soft: "#E0F2FE",
-      action: () => {
-        Linking.openURL("https://zalo.me/castnow").catch(() => {});
-      },
-    },
-    {
-      id: "email",
-      label: "Email hỗ trợ",
-      description: "partner@castnow.vn",
-      icon: "email-outline",
-      tint: "#7C3AED",
-      soft: "#FEF3C7",
-      action: () => {
-        Linking.openURL("mailto:partner@castnow.vn").catch(() => {});
-      },
-    },
-    {
-      id: "ticket",
-      label: "Tạo phiếu hỗ trợ",
-      description: "CSKH phản hồi trong 2 giờ",
-      icon: "ticket-confirmation-outline",
-      tint: "#6366F1",
-      soft: "#E0E7FF",
-      action: () => {
-        Alert.alert("Phiếu hỗ trợ", "Vui lòng mô tả vấn đề ở phần bên dưới và bấm Gửi.");
-      },
-    },
-  ];
+  const scrollToIssueForm = useCallback(() => {
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, []);
 
-  const submit = () => {
-    if (issue.trim().length < 10) {
-      Alert.alert("Hỗ trợ", "Vui lòng mô tả chi tiết vấn đề (tối thiểu 10 ký tự).");
+  const faqs: Faq[] = useMemo(() => {
+    if (locale === "en") {
+      return [
+        {
+          id: "f1",
+          q: "Why am I not getting new jobs?",
+          a: "Stay Online, select the right service area, and ensure your Partner profile is approved. High cancellation rates or low ratings may reduce priority.",
+        },
+        {
+          id: "f2",
+          q: "How do I bid so customers book faster?",
+          a: "Quote clearly for the scope, add a short note on your plan and availability. Use market reference prices on the bid screen.",
+        },
+        {
+          id: "f3",
+          q: "When is payment settled?",
+          a: "Funds move to your Partner wallet when the customer confirms completion. Pending amounts appear on the Wallet screen.",
+        },
+        {
+          id: "f4",
+          q: "What if the customer does not confirm completion?",
+          a: "After 24 hours from your completion report, the system auto-settles if there is no dispute. Contact support if you need help.",
+        },
+        {
+          id: "f5",
+          q: "Does CastNow support bank withdrawals from the wallet?",
+          a: "No. The wallet is for in-app charges (such as the partner selection fee) and for partners to receive credited earnings after jobs are completed. You can add funds via PayOS when needed.",
+        },
+      ];
+    }
+    return [
+      {
+        id: "f1",
+        q: "Sao tôi không nhận được việc mới?",
+        a: "Hãy đảm bảo trạng thái Online đang bật, đã chọn đúng khu vực làm việc, và hồ sơ đối tác (nhiếp ảnh gia hoặc mẫu ảnh) đã được duyệt. Tỷ lệ huỷ cao hoặc đánh giá thấp có thể khiến hệ thống ưu tiên đối tác khác.",
+      },
+      {
+        id: "f2",
+        q: "Cách báo giá để khách dễ chốt?",
+        a: "Báo giá rõ ràng theo khối lượng việc, thêm lời nhắn ngắn về phương án và thời gian có mặt. Tham khảo giá thị trường hiển thị trong màn chào giá.",
+      },
+      {
+        id: "f3",
+        q: "Tiền chốt đơn được tất toán khi nào?",
+        a: "Tiền sẽ chuyển vào ví Partner ngay khi khách bấm xác nhận hoàn thành. Phần còn chờ tất toán hiển thị ở trang Ví.",
+      },
+      {
+        id: "f4",
+        q: "Khách không xác nhận hoàn thành thì sao?",
+        a: "Sau 24 giờ kể từ thời điểm bạn báo hoàn thành, hệ thống sẽ tự động tất toán nếu không có khiếu nại. Bạn có thể chủ động liên hệ CSKH để hỗ trợ.",
+      },
+      {
+        id: "f5",
+        q: "CastNow có cho rút tiền từ ví về ngân hàng không?",
+        a: "Không. Ví dùng cho các khoản trong app (ví dụ phí khi chốt đối tác) và để đối tác nhận phần thu nhập được ghi có sau khi hoàn thành đơn. Bạn có thể nạp thêm qua PayOS khi cần.",
+      },
+    ];
+  }, [locale]);
+
+  const channels: Channel[] = useMemo(
+    () => [
+      {
+        id: "hotline",
+        label: t("worker.support.hotline"),
+        description: "1900 9999",
+        icon: "phone-in-talk-outline",
+        tint: "#0D9488",
+        soft: "#CCFBF1",
+        action: () => {
+          Linking.openURL("tel:19009999").catch(() => {});
+        },
+      },
+      {
+        id: "zalo",
+        label: t("worker.support.zalo"),
+        description: t("worker.support.zaloDesc"),
+        icon: "chat-processing-outline",
+        tint: "#0EA5E9",
+        soft: "#E0F2FE",
+        action: () => {
+          Linking.openURL("https://zalo.me/castnow").catch(() => {});
+        },
+      },
+      {
+        id: "email",
+        label: t("worker.support.emailLabel"),
+        description: "partner@castnow.vn",
+        icon: "email-outline",
+        tint: "#7C3AED",
+        soft: "#FEF3C7",
+        action: () => {
+          Linking.openURL("mailto:partner@castnow.vn").catch(() => {});
+        },
+      },
+      {
+        id: "ticket",
+        label: t("worker.support.ticketLabel"),
+        description: t("worker.support.ticketDesc"),
+        icon: "ticket-confirmation-outline",
+        tint: "#6366F1",
+        soft: "#E0E7FF",
+        action: scrollToIssueForm,
+      },
+    ],
+    [t, scrollToIssueForm],
+  );
+
+  const submit = async () => {
+    const text = issue.trim();
+    if (text.length < 10) {
+      Alert.alert(t("worker.support.title"), t("worker.support.alertIssueShort"));
       return;
     }
-    Alert.alert("Đã gửi", "CastNow đã nhận yêu cầu, CSKH sẽ liên hệ trong 1-2 giờ.");
-    setIssue("");
+    if (!user?.authUid?.trim()) {
+      Alert.alert(t("worker.support.title"), t("worker.support.alertNeedLogin"));
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      Alert.alert(t("worker.support.title"), t("worker.support.alertNoSupabase"));
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const ticketId = await createPartnerSupportTicket({
+        userId: user.authUid.trim(),
+        body: text,
+        appLocale: locale,
+      });
+      const ref = ticketId.replace(/-/g, "").slice(0, 10).toUpperCase();
+      setIssue("");
+      Alert.alert(t("worker.support.alertSentTitle"), t("worker.support.alertSentBody", { ref }));
+    } catch (e) {
+      const raw = formatErrorMessage(e).toLowerCase();
+      let msg = formatErrorMessage(e);
+      if (raw.includes("rpc_missing_partner_support_ticket") || raw.includes("could not find the function")) {
+        msg = t("worker.support.alertRpcMissing");
+      } else if (raw.includes("body_too_short")) {
+        msg = t("worker.support.alertIssueShort");
+      } else if (raw.includes("body_too_long")) {
+        msg = t("worker.support.alertBodyTooLong");
+      } else if (raw.includes("user_not_found")) {
+        msg = t("worker.support.alertUserNotFound");
+      }
+      Alert.alert(t("worker.support.alertErrorTitle"), msg);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Hỗ trợ Partner"
-        subtitle="Liên hệ CSKH 24/7 hoặc tạo phiếu yêu cầu hỗ trợ."
+        title={t("worker.support.title")}
+        subtitle={t("worker.support.subtitle")}
       />
 
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.sectionTitle}>Liên hệ ngay</Text>
+        <Text style={styles.sectionTitle}>{t("worker.support.sectionContact")}</Text>
         <View style={styles.channelGrid}>
           {channels.map((ch) => (
             <Pressable
@@ -150,7 +230,7 @@ export default function WorkerSupportScreen() {
           ))}
         </View>
 
-        <Text style={styles.sectionTitle}>Câu hỏi thường gặp</Text>
+        <Text style={styles.sectionTitle}>{t("worker.support.sectionFaq")}</Text>
         <View style={[styles.faqList, workerShadowSoft]}>
           {faqs.map((f, idx) => {
             const isExpanded = expanded === f.id;
@@ -177,19 +257,30 @@ export default function WorkerSupportScreen() {
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>Gửi vấn đề bạn đang gặp</Text>
+        <Text style={styles.sectionTitle}>{t("worker.support.sectionIssue")}</Text>
         <View style={[styles.formCard, workerShadowSoft]}>
           <TextInput
             value={issue}
             onChangeText={setIssue}
-            placeholder="Mô tả tình huống, mã đơn liên quan, ảnh chụp… "
+            placeholder={t("worker.support.issuePlaceholder")}
             placeholderTextColor={C.textSubtle}
             multiline
+            editable={!submitting}
             style={styles.input}
           />
-          <Pressable style={styles.submit} onPress={submit}>
-            <Ionicons name="send" size={15} color="#FFFFFF" />
-            <Text style={styles.submitText}>Gửi yêu cầu</Text>
+          <Pressable
+            style={[styles.submit, submitting && styles.submitDisabled]}
+            disabled={submitting}
+            onPress={() => void submit()}
+          >
+            {submitting ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <>
+                <Ionicons name="send" size={15} color="#FFFFFF" />
+                <Text style={styles.submitText}>{t("worker.support.submit")}</Text>
+              </>
+            )}
           </Pressable>
         </View>
       </ScrollView>
@@ -283,5 +374,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: C.primary,
   },
+  submitDisabled: { opacity: 0.75 },
   submitText: { color: "#FFFFFF", fontWeight: "800", fontSize: 13 },
 });

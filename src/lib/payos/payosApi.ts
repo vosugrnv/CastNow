@@ -3,6 +3,9 @@
  *
  * ⚠️ Bảo mật: Client ID / API Key / checksum trên Expo vẫn lộ được khi bung bundle.
  * Bản production nên tạo link thanh toán trên server (Edge/API) và giữ checksum bí mật.
+ *
+ * Callback: mặc định dùng deep link (expo-linking). Tùy chọn HTTPS — xem docs/payos-eas-android.md
+ * và EXPO_PUBLIC_PAYOS_RETURN_URL / EXPO_PUBLIC_PAYOS_CANCEL_URL trong .env.example.
  */
 import CryptoJS from "crypto-js";
 

@@ -1,0 +1,48 @@
+Dịch nội dung tin casting (VI → EN) — các bước sau migration 021
+================================================================
+
+Bạn đã chạy 021_job_content_translations.sql ✓
+
+BƯỚC 1 — Deploy Edge Function translate-content
+---------------------------------------------
+Trong terminal, tại thư mục CastNow:
+
+  export SUPABASE_ACCESS_TOKEN=<token từ supabase.com/dashboard/account/tokens>
+  npm run deploy:translate-content
+
+Hoặc:
+
+  ./scripts/deploy-translate-content.sh
+
+Nếu 403: đăng nhập đúng tài khoản sở hữu project (supabase login).
+
+Tuỳ chọn — dịch chất lượng cao hơn (Google):
+
+  export GOOGLE_TRANSLATE_API_KEY=<API key Cloud Translation>
+  ./scripts/deploy-translate-content.sh
+
+BƯỚC 2 — Kiểm tra trên Dashboard
+--------------------------------
+Supabase → Edge Functions → thấy translate-content → Logs (sau khi test app).
+
+BƯỚC 3 — Test trong app
+-------------------------
+1. Reload app (Expo: r trong terminal).
+2. Cài đặt → Ngôn ngữ → English.
+3. Tab Hoạt động:
+   • Tin demo (offline): đã có EN trong mock.
+   • Tin mới: đăng casting → thanh toán ví → đợi vài giây → kéo refresh / mở lại tab → tiêu đề + địa chỉ hiện EN.
+
+Lưu ý: cần đăng nhập Supabase để gọi Edge (JWT). Tin chỉ local không sync sẽ không gọi server.
+
+BƯỚC 4 (tuỳ chọn) — Dịch tin CŨ trên database
+---------------------------------------------
+Thêm vào .env:
+
+  SUPABASE_SERVICE_ROLE_KEY=<service_role secret — không commit file này>
+
+Chạy:
+
+  npm run backfill:job-translations
+
+Script dịch tối đa 50 tin gần nhất thiếu cột *_en.

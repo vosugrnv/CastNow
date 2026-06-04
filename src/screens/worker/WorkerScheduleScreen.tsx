@@ -1,5 +1,8 @@
-import React, { useMemo, useState } from "react";
+import { useFocusEffect } from "@react-navigation/native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,67 +13,229 @@ import {
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import type { AppLocale } from "../../i18n/types";
+import { useLocale } from "../../contexts/LocaleContext";
+import { useMarketplace, type MarketplaceJob } from "../../contexts/MarketplaceContext";
+import { useUser } from "../../contexts/UserContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
+import { localizeJobServiceTitle } from "../../lib/localizeJobContent";
+import { isSupabaseConfigured, supabase } from "../../lib/supabase";
+import {
+  createEmptyWeeklySchedule,
+  loadWorkerWeeklySchedule,
+  saveWorkerWeeklySchedule,
+  type WeeklyScheduleState,
+  type WorkerDayKey,
+  type WorkerShiftKey,
+} from "../../lib/workerPartnerPrefs";
 import {
   workerColors as C,
   workerRadius,
   workerShadowSoft,
 } from "../../theme/workerTheme";
 
-type ShiftKey = "morning" | "afternoon" | "evening" | "night";
+function parseJobScheduleStartMs(schedule: string): number | null {
+  const s = schedule.trim();
+  const segs = s.split(/\s*[·|]\s*/).map((x) => x.trim());
+  const datePart = segs[0] ?? "";
+  const timePart = segs[1] ?? "";
+  const dm = datePart.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (!dm) return null;
+  const day = parseInt(dm[1], 10);
+  const month = parseInt(dm[2], 10) - 1;
+  const year = parseInt(dm[3], 10);
+  const tm = timePart.match(/^(\d{1,2}):(\d{2})/);
+  if (!tm) return null;
+  const hh = parseInt(tm[1], 10);
+  const mm = parseInt(tm[2], 10);
+  const d = new Date(year, month, day, hh, mm);
+  return Number.isNaN(d.getTime()) ? null : d.getTime();
+}
 
-type DayState = {
-  available: boolean;
-  shifts: Record<ShiftKey, boolean>;
-};
+function startOfTodayLocalMs(): number {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
 
-const SHIFT_LABEL: Record<ShiftKey, { label: string; time: string }> = {
-  morning: { label: "Sáng", time: "06:00 - 12:00" },
-  afternoon: { label: "Chiều", time: "12:00 - 18:00" },
-  evening: { label: "Tối", time: "18:00 - 22:00" },
-  night: { label: "Đêm", time: "22:00 - 06:00" },
-};
+function formatUpcomingSubtitle(
+  schedule: string,
+  startMs: number | null,
+  locale: AppLocale,
+  t: (key: string) => string,
+): string {
+  if (startMs == null) {
+    const raw = schedule.trim();
+    return raw.length > 0 ? raw : "—";
+  }
+  const d = new Date(startMs);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const day0 = new Date(d);
+  day0.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((day0.getTime() - today.getTime()) / 86_400_000);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  let prefix: string;
+  if (diffDays === 0) prefix = t("worker.ordersFilter.scheduleToday");
+  else if (diffDays === 1) prefix = t("worker.ordersFilter.scheduleTomorrow");
+  else {
+    prefix = d.toLocaleDateString(locale === "vi" ? "vi-VN" : "en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
+  }
+  return `${prefix} · ${hm}`;
+}
 
-const DAYS: { key: string; label: string; sub: string }[] = [
-  { key: "mon", label: "T2", sub: "Thứ Hai" },
-  { key: "tue", label: "T3", sub: "Thứ Ba" },
-  { key: "wed", label: "T4", sub: "Thứ Tư" },
-  { key: "thu", label: "T5", sub: "Thứ Năm" },
-  { key: "fri", label: "T6", sub: "Thứ Sáu" },
-  { key: "sat", label: "T7", sub: "Thứ Bảy" },
-  { key: "sun", label: "CN", sub: "Chủ Nhật" },
-];
-
-const upcomingShifts = [
-  { id: "u1", title: "Dọn dẹp nhà 3 phòng · Quận 7", time: "Hôm nay · 14:30 - 16:30" },
-  { id: "u2", title: "Vệ sinh máy lạnh · Thủ Đức", time: "Mai · 09:00 - 10:30" },
-];
-
-const initialState: Record<string, DayState> = Object.fromEntries(
-  DAYS.map((d, idx) => [
-    d.key,
-    {
-      available: idx < 5,
-      shifts: {
-        morning: idx < 5,
-        afternoon: idx < 5,
-        evening: false,
-        night: false,
-      },
-    },
-  ]),
-);
+const SHIFT_ORDER: WorkerShiftKey[] = ["morning", "afternoon", "evening", "night"];
 
 export default function WorkerScheduleScreen() {
   const insets = useSafeAreaInsets();
-  const [state, setState] = useState<Record<string, DayState>>(initialState);
-  const [activeDay, setActiveDay] = useState<string>(DAYS[0].key);
+  const { t, locale } = useLocale();
+  const { user } = useUser();
+  const workerId = user?.authUid?.trim() ?? "";
+  const { jobs, bids, refreshMarketplaceRemote } = useMarketplace();
+
+  const [partnerRatingText, setPartnerRatingText] = useState("—");
+
+  const loadPartnerRating = useCallback(async () => {
+    const uid = user?.authUid?.trim();
+    if (!uid || !isSupabaseConfigured) {
+      setPartnerRatingText("—");
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("worker_profiles")
+        .select("rating")
+        .eq("user_id", uid)
+        .maybeSingle();
+      if (error || data?.rating == null) {
+        setPartnerRatingText("—");
+        return;
+      }
+      const r = Number(data.rating);
+      setPartnerRatingText(Number.isFinite(r) ? r.toFixed(1) : "—");
+    } catch {
+      setPartnerRatingText("—");
+    }
+  }, [user?.authUid]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshMarketplaceRemote();
+      void loadPartnerRating();
+    }, [loadPartnerRating, refreshMarketplaceRemote]),
+  );
+
+  const SHIFT_LABEL: Record<WorkerShiftKey, { label: string; time: string }> = useMemo(
+    () => ({
+      morning: { label: t("worker.schedule.shiftMorning"), time: t("worker.schedule.shiftMorningTime") },
+      afternoon: { label: t("worker.schedule.shiftAfternoon"), time: t("worker.schedule.shiftAfternoonTime") },
+      evening: { label: t("worker.schedule.shiftEvening"), time: t("worker.schedule.shiftEveningTime") },
+      night: { label: t("worker.schedule.shiftNight"), time: t("worker.schedule.shiftNightTime") },
+    }),
+    [t],
+  );
+
+  const DAYS: { key: WorkerDayKey; label: string; sub: string }[] = useMemo(() => {
+    if (locale === "en") {
+      return [
+        { key: "mon", label: "Mon", sub: "Monday" },
+        { key: "tue", label: "Tue", sub: "Tuesday" },
+        { key: "wed", label: "Wed", sub: "Wednesday" },
+        { key: "thu", label: "Thu", sub: "Thursday" },
+        { key: "fri", label: "Fri", sub: "Friday" },
+        { key: "sat", label: "Sat", sub: "Saturday" },
+        { key: "sun", label: "Sun", sub: "Sunday" },
+      ];
+    }
+    return [
+      { key: "mon", label: "T2", sub: "Thứ Hai" },
+      { key: "tue", label: "T3", sub: "Thứ Ba" },
+      { key: "wed", label: "T4", sub: "Thứ Tư" },
+      { key: "thu", label: "T5", sub: "Thứ Năm" },
+      { key: "fri", label: "T6", sub: "Thứ Sáu" },
+      { key: "sat", label: "T7", sub: "Thứ Bảy" },
+      { key: "sun", label: "CN", sub: "Chủ Nhật" },
+    ];
+  }, [locale]);
+
+  const upcomingCastingRows = useMemo(() => {
+    if (!workerId) return [];
+
+    const awaitingFee = jobs.filter((job) => {
+      if (job.status !== "awaiting_partner_fee" || !job.selectedBidId) return false;
+      const mb = bids.find((b) => b.jobId === job.id && b.workerId === workerId);
+      return mb?.id === job.selectedBidId;
+    });
+    const assigned = jobs.filter((job) => job.status === "assigned" && job.assignedWorkerId === workerId);
+
+    const byId = new Map<string, MarketplaceJob>();
+    for (const j of awaitingFee) byId.set(j.id, j);
+    for (const j of assigned) byId.set(j.id, j);
+
+    const startToday = startOfTodayLocalMs();
+    const rows = Array.from(byId.values())
+      .map((job) => {
+        const startMs = parseJobScheduleStartMs(job.schedule);
+        return { job, startMs };
+      })
+      .filter(
+        ({ job, startMs }) =>
+          job.status === "awaiting_partner_fee" || startMs == null || startMs >= startToday,
+      )
+      .sort((a, b) => {
+        const ta = a.startMs ?? Number.MAX_SAFE_INTEGER;
+        const tb = b.startMs ?? Number.MAX_SAFE_INTEGER;
+        if (ta !== tb) return ta - tb;
+        return a.job.createdAt < b.job.createdAt ? 1 : -1;
+      })
+      .slice(0, 30)
+      .map(({ job, startMs }) => {
+        const titleBase = localizeJobServiceTitle(job, locale);
+        const code = job.publicCode?.trim();
+        const title = code ? `${titleBase} · ${code}` : `${titleBase} · ${job.city}`;
+        const time = formatUpcomingSubtitle(job.schedule, startMs, locale, t);
+        return { id: job.id, title, time };
+      });
+
+    return rows;
+  }, [bids, jobs, locale, t, workerId]);
+
+  const [state, setState] = useState<WeeklyScheduleState>(() => createEmptyWeeklySchedule());
+  const [activeDay, setActiveDay] = useState<WorkerDayKey>("mon");
+  const [hydrated, setHydrated] = useState(false);
+  const [saveLoading, setSaveLoading] = useState(false);
+
+  const allShiftsOn = useMemo(
+    () => ({ morning: true, afternoon: true, evening: true, night: true }),
+    [],
+  );
+  const allShiftsOff = useMemo(
+    () => ({ morning: false, afternoon: false, evening: false, night: false }),
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const loaded = await loadWorkerWeeklySchedule();
+      if (cancelled) return;
+      if (loaded) setState(loaded);
+      setHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const dayState = state[activeDay];
 
   const totalActiveDays = useMemo(
     () => DAYS.filter((d) => state[d.key]?.available).length,
-    [state],
+    [DAYS, state],
   );
 
   const totalShifts = useMemo(() => {
@@ -78,20 +243,27 @@ export default function WorkerScheduleScreen() {
     for (const d of DAYS) {
       const ds = state[d.key];
       if (!ds?.available) continue;
-      for (const k of Object.keys(SHIFT_LABEL) as ShiftKey[]) {
+      for (const k of SHIFT_ORDER) {
         if (ds.shifts[k]) count += 1;
       }
     }
     return count;
-  }, [state]);
+  }, [DAYS, state]);
 
-  const toggleAvailable = (dayKey: string) =>
-    setState((prev) => ({
-      ...prev,
-      [dayKey]: { ...prev[dayKey], available: !prev[dayKey].available },
-    }));
+  const toggleAvailable = (dayKey: WorkerDayKey) =>
+    setState((prev) => {
+      const cur = prev[dayKey];
+      const nextAvail = !cur.available;
+      return {
+        ...prev,
+        [dayKey]: {
+          available: nextAvail,
+          shifts: nextAvail ? allShiftsOn : allShiftsOff,
+        },
+      };
+    });
 
-  const toggleShift = (shift: ShiftKey) =>
+  const toggleShift = (shift: WorkerShiftKey) =>
     setState((prev) => ({
       ...prev,
       [activeDay]: {
@@ -103,11 +275,40 @@ export default function WorkerScheduleScreen() {
       },
     }));
 
+  const allShiftsSelectedForActiveDay = SHIFT_ORDER.every((k) => dayState.shifts[k]);
+
+  const toggleAllShiftsForActiveDay = () => {
+    setState((prev) => {
+      const ds = prev[activeDay];
+      const allSel = SHIFT_ORDER.every((k) => ds.shifts[k]);
+      return {
+        ...prev,
+        [activeDay]: {
+          ...ds,
+          shifts: allSel ? allShiftsOff : allShiftsOn,
+        },
+      };
+    });
+  };
+
+  const handleSaveSchedule = useCallback(async () => {
+    if (!hydrated || saveLoading) return;
+    setSaveLoading(true);
+    try {
+      await saveWorkerWeeklySchedule(state);
+      Alert.alert(t("worker.common.success"), t("worker.schedule.saveSuccess"));
+    } catch {
+      Alert.alert(t("worker.common.error"), t("worker.schedule.saveError"));
+    } finally {
+      setSaveLoading(false);
+    }
+  }, [hydrated, saveLoading, state, t]);
+
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Lịch làm việc"
-        subtitle="Bật ngày & ca rảnh để nhận việc phù hợp tự động."
+        title={t("worker.schedule.title")}
+        subtitle={t("worker.schedule.subtitle")}
       />
 
       <ScrollView
@@ -117,21 +318,21 @@ export default function WorkerScheduleScreen() {
         <View style={[styles.summaryCard, workerShadowSoft]}>
           <View style={styles.summaryItem}>
             <Text style={styles.summaryValue}>{totalActiveDays}/7</Text>
-            <Text style={styles.summaryLabel}>Ngày bật</Text>
+            <Text style={styles.summaryLabel}>{t("worker.schedule.summaryDaysOn")}</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
             <Text style={styles.summaryValue}>{totalShifts}</Text>
-            <Text style={styles.summaryLabel}>Ca rảnh / tuần</Text>
+            <Text style={styles.summaryLabel}>{t("worker.schedule.summaryShifts")}</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
-            <Text style={[styles.summaryValue, { color: C.primary }]}>96%</Text>
-            <Text style={styles.summaryLabel}>Đúng giờ</Text>
+            <Text style={[styles.summaryValue, { color: C.primary }]}>{partnerRatingText}</Text>
+            <Text style={styles.summaryLabel}>{t("worker.schedule.summaryRating")}</Text>
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>Lịch trong tuần</Text>
+        <Text style={styles.sectionTitle}>{t("worker.schedule.sectionWeek")}</Text>
         <View style={styles.weekRow}>
           {DAYS.map((d) => {
             const isActive = d.key === activeDay;
@@ -173,7 +374,7 @@ export default function WorkerScheduleScreen() {
                 {DAYS.find((d) => d.key === activeDay)?.sub}
               </Text>
               <Text style={styles.daySub}>
-                {dayState.available ? "Đang nhận việc" : "Tạm nghỉ"}
+                {dayState.available ? t("worker.schedule.statusAccepting") : t("worker.schedule.statusPaused")}
               </Text>
             </View>
             <Switch
@@ -184,8 +385,18 @@ export default function WorkerScheduleScreen() {
             />
           </View>
 
+          {dayState.available ? (
+            <Pressable style={styles.shiftToggleAll} onPress={toggleAllShiftsForActiveDay}>
+              <Text style={styles.shiftToggleAllText}>
+                {SHIFT_ORDER.every((k) => dayState.shifts[k])
+                  ? t("worker.schedule.shiftDeselectAll")
+                  : t("worker.schedule.shiftSelectAll")}
+              </Text>
+            </Pressable>
+          ) : null}
+
           <View style={styles.shiftList}>
-            {(Object.keys(SHIFT_LABEL) as ShiftKey[]).map((sk) => {
+            {(SHIFT_ORDER).map((sk) => {
               const meta = SHIFT_LABEL[sk];
               const enabled = dayState.shifts[sk];
               const disabled = !dayState.available;
@@ -221,7 +432,7 @@ export default function WorkerScheduleScreen() {
                         disabled && { color: C.textSubtle },
                       ]}
                     >
-                      Ca {meta.label}
+                      {t("worker.schedule.shiftSlotLabel", { name: meta.label })}
                     </Text>
                     <Text style={styles.shiftTime}>{meta.time}</Text>
                   </View>
@@ -231,22 +442,35 @@ export default function WorkerScheduleScreen() {
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>Lịch hẹn sắp tới</Text>
-        {upcomingShifts.map((s) => (
-          <View key={s.id} style={[styles.shiftCard, workerShadowSoft]}>
-            <View style={styles.shiftCardIcon}>
-              <MaterialCommunityIcons
-                name="calendar-clock"
-                size={20}
-                color={C.primary}
-              />
+        <Text style={styles.sectionTitle}>{t("worker.schedule.sectionUpcoming")}</Text>
+        {upcomingCastingRows.length === 0 ? (
+          <Text style={styles.upcomingEmpty}>{t("worker.schedule.upcomingEmpty")}</Text>
+        ) : (
+          upcomingCastingRows.map((s) => (
+            <View key={s.id} style={[styles.shiftCard, workerShadowSoft]}>
+              <View style={styles.shiftCardIcon}>
+                <MaterialCommunityIcons name="calendar-clock" size={20} color={C.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.shiftCardTitle}>{s.title}</Text>
+                <Text style={styles.shiftCardTime}>{s.time}</Text>
+              </View>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.shiftCardTitle}>{s.title}</Text>
-              <Text style={styles.shiftCardTime}>{s.time}</Text>
-            </View>
-          </View>
-        ))}
+          ))
+        )}
+
+        <Pressable
+          style={[styles.saveBtn, (!hydrated || saveLoading) && styles.saveBtnDisabled]}
+          disabled={!hydrated || saveLoading}
+          onPress={() => void handleSaveSchedule()}
+        >
+          {saveLoading ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.saveBtnText}>{t("worker.schedule.saveCta")}</Text>
+          )}
+        </Pressable>
+        <Text style={styles.saveHint}>{t("worker.schedule.saveHint")}</Text>
       </ScrollView>
     </View>
   );
@@ -309,6 +533,8 @@ const styles = StyleSheet.create({
   dayHeader: { flexDirection: "row", alignItems: "center" },
   dayTitle: { color: C.text, fontSize: 15, fontWeight: "800" },
   daySub: { color: C.textMuted, fontSize: 12, marginTop: 2 },
+  shiftToggleAll: { alignSelf: "flex-start", paddingVertical: 4, paddingHorizontal: 2, marginBottom: 4 },
+  shiftToggleAllText: { fontSize: 14, fontWeight: "800", color: C.primary },
   shiftList: { gap: 8 },
   shiftItem: {
     flexDirection: "row",
@@ -355,4 +581,30 @@ const styles = StyleSheet.create({
   },
   shiftCardTitle: { color: C.text, fontSize: 13, fontWeight: "800" },
   shiftCardTime: { color: C.textMuted, fontSize: 11, fontWeight: "600", marginTop: 2 },
+  upcomingEmpty: {
+    color: C.textMuted,
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 19,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+  },
+  saveBtn: {
+    marginTop: 8,
+    backgroundColor: C.primary,
+    borderRadius: workerRadius.pill,
+    paddingVertical: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 52,
+  },
+  saveBtnDisabled: { opacity: 0.5 },
+  saveBtnText: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
+  saveHint: {
+    fontSize: 12,
+    color: C.textMuted,
+    textAlign: "center",
+    marginTop: 8,
+    lineHeight: 17,
+  },
 });

@@ -11,19 +11,19 @@ export type OrdersFilterValue = {
 };
 
 export type WorkerStackParamList = {
-  WorkerTabsRoot: undefined;
+  /** Quản lý đơn — màn gốc luồng đối tác (không tab dưới). */
+  WorkerOrders: { focusJobId?: string } | undefined;
   WorkerSchedule: undefined;
-  WorkerTraining: undefined;
   WorkerSupport: undefined;
   WorkerLeaderboard: undefined;
-  WorkerJobProfile: undefined;
   WorkerServices: undefined;
   WorkerServiceArea: undefined;
   WorkerPolicy: undefined;
-  WorkerSettings: undefined;
   WorkerOrdersFilter: { initial?: OrdersFilterValue } | undefined;
   WorkerQrCollect: undefined;
   WorkerStatement: undefined;
+  /** Nạp ví CastNow (PayOS) — cùng logic ví khách. */
+  CastNowWalletTopUp: { availableBalance?: number } | undefined;
 };
 
 export type WorkerStackNavigationProp<RouteName extends keyof WorkerStackParamList> =

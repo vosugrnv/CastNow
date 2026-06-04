@@ -1,18 +1,10 @@
 import * as Location from "expo-location";
-import { Alert, Platform } from "react-native";
+import { Alert } from "react-native";
 
 /** Xin quyền vị trí khi dùng app (bản build CastNow — mô tả trong app.json / Info.plist). */
 export async function requestCastNowForegroundLocation(): Promise<boolean> {
-  const servicesEnabled = await Location.hasServicesEnabledAsync();
-  if (!servicesEnabled) {
-    Alert.alert(
-      "Định vị đang tắt",
-      Platform.OS === "ios"
-        ? "Bật Dịch vụ định vị trong Cài đặt → Quyền riêng tư & Bảo mật → Dịch vụ định vị."
-        : "Bật định vị (GPS) trên thiết bị rồi thử lại.",
-    );
-    return false;
-  }
+  // Không chặn bằng hasServicesEnabledAsync: trên một số thiết bị Android giá trị này không tin cậy
+  // và vẫn lấy được tọa độ sau khi cấp quyền. Nếu GPS thật sự tắt, getCurrentPosition sẽ lỗi / timeout.
 
   const existing = await Location.getForegroundPermissionsAsync();
   if (existing.status === "granted") return true;

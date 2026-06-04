@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Alert,
   Pressable,
@@ -11,6 +11,7 @@ import {
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../../contexts/LocaleContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
 import {
   workerColors as C,
@@ -26,54 +27,6 @@ type Toggle = {
   initial: boolean;
 };
 
-const notifToggles: Toggle[] = [
-  {
-    id: "n_new_job",
-    label: "Việc mới gần bạn",
-    description: "Thông báo ngay khi có khách đăng việc trong khu vực.",
-    icon: "bell-ring-outline",
-    initial: true,
-  },
-  {
-    id: "n_chat",
-    label: "Tin nhắn từ khách",
-    description: "Push khi khách nhắn tin trong cuộc trò chuyện.",
-    icon: "chat-outline",
-    initial: true,
-  },
-  {
-    id: "n_payment",
-    label: "Giao dịch ví Partner",
-    description: "Thông báo khi có tiền vào/ra ví.",
-    icon: "wallet-outline",
-    initial: true,
-  },
-  {
-    id: "n_promo",
-    label: "Khuyến mãi & sự kiện",
-    description: "Thưởng tuần lễ vàng, đào tạo có thưởng.",
-    icon: "tag-outline",
-    initial: false,
-  },
-];
-
-const privacyToggles: Toggle[] = [
-  {
-    id: "p_share_location",
-    label: "Chia sẻ vị trí thời gian thực",
-    description: "Giúp khách thấy bạn đang gần để chốt việc nhanh.",
-    icon: "map-marker-outline",
-    initial: true,
-  },
-  {
-    id: "p_show_phone",
-    label: "Hiển thị số điện thoại với khách",
-    description: "Sau khi đơn được chốt, khách có thể gọi trực tiếp.",
-    icon: "phone-outline",
-    initial: true,
-  },
-];
-
 type ActionItem = {
   id: string;
   label: string;
@@ -85,14 +38,68 @@ type ActionItem = {
 
 export default function WorkerSettingsScreen() {
   const insets = useSafeAreaInsets();
+  const { t, locale, setLocale } = useLocale();
+
+  const notifToggles: Toggle[] = useMemo(
+    () => [
+      {
+        id: "n_new_job",
+        label: t("worker.settings.notifNewJob"),
+        description: t("worker.settings.notifNewJobDesc"),
+        icon: "bell-ring-outline",
+        initial: true,
+      },
+      {
+        id: "n_chat",
+        label: t("worker.settings.notifChat"),
+        description: t("worker.settings.notifChatDesc"),
+        icon: "chat-outline",
+        initial: true,
+      },
+      {
+        id: "n_payment",
+        label: t("worker.settings.notifWallet"),
+        description: t("worker.settings.notifWalletDesc"),
+        icon: "wallet-outline",
+        initial: true,
+      },
+      {
+        id: "n_promo",
+        label: t("worker.settings.notifPromo"),
+        description: t("worker.settings.notifPromoDesc"),
+        icon: "tag-outline",
+        initial: false,
+      },
+    ],
+    [t],
+  );
+
+  const privacyToggles: Toggle[] = useMemo(
+    () => [
+      {
+        id: "p_share_location",
+        label: t("worker.settings.privacyLocation"),
+        description: t("worker.settings.privacyLocationDesc"),
+        icon: "map-marker-outline",
+        initial: true,
+      },
+      {
+        id: "p_show_phone",
+        label: t("worker.settings.privacyPhone"),
+        description: t("worker.settings.privacyPhoneDesc"),
+        icon: "phone-outline",
+        initial: true,
+      },
+    ],
+    [t],
+  );
 
   const [notifs, setNotifs] = useState<Record<string, boolean>>(
-    Object.fromEntries(notifToggles.map((t) => [t.id, t.initial])),
+    Object.fromEntries(notifToggles.map((item) => [item.id, item.initial])),
   );
   const [privacy, setPrivacy] = useState<Record<string, boolean>>(
-    Object.fromEntries(privacyToggles.map((t) => [t.id, t.initial])),
+    Object.fromEntries(privacyToggles.map((item) => [item.id, item.initial])),
   );
-  const [language, setLanguage] = useState<"vi" | "en">("vi");
 
   const setToggle = (
     src: Record<string, boolean>,
@@ -102,123 +109,125 @@ export default function WorkerSettingsScreen() {
     setter({ ...src, [id]: !src[id] });
   };
 
-  const accountActions: ActionItem[] = [
-    {
-      id: "a_password",
-      label: "Đổi mật khẩu",
-      icon: "key-variant",
-      tint: "#0D9488",
-      action: () => Alert.alert("Mật khẩu", "Tính năng đổi mật khẩu sẽ mở email reset link."),
-    },
-    {
-      id: "a_pin",
-      label: "Mã PIN bảo mật ví",
-      icon: "shield-key-outline",
-      tint: "#6366F1",
-      action: () => Alert.alert("PIN", "Bảo vệ ví Partner bằng mã PIN 6 số."),
-    },
-    {
-      id: "a_export",
-      label: "Tải về dữ liệu cá nhân",
-      icon: "download-outline",
-      tint: "#0EA5E9",
-      action: () => Alert.alert("Dữ liệu", "Yêu cầu xuất dữ liệu sẽ gửi qua email trong 24 giờ."),
-    },
-    {
-      id: "a_delete",
-      label: "Yêu cầu xoá tài khoản",
-      icon: "trash-can-outline",
-      tint: "#DC2626",
-      destructive: true,
-      action: () =>
-        Alert.alert("Xoá tài khoản", "Yêu cầu sẽ được duyệt trong 7 ngày sau khi đối soát.", [
-          { text: "Huỷ", style: "cancel" },
-          { text: "Tiếp tục", style: "destructive" },
-        ]),
-    },
-  ];
+  const accountActions: ActionItem[] = useMemo(
+    () => [
+      {
+        id: "a_password",
+        label: t("worker.settings.accountPassword"),
+        icon: "key-variant",
+        tint: "#0D9488",
+        action: () =>
+          Alert.alert(t("worker.settings.alertPasswordTitle"), t("worker.settings.alertPasswordBody")),
+      },
+      {
+        id: "a_pin",
+        label: t("worker.settings.accountPin"),
+        icon: "shield-key-outline",
+        tint: "#6366F1",
+        action: () => Alert.alert(t("worker.settings.alertPinTitle"), t("worker.settings.alertPinBody")),
+      },
+      {
+        id: "a_export",
+        label: t("worker.settings.accountExport"),
+        icon: "download-outline",
+        tint: "#0EA5E9",
+        action: () => Alert.alert(t("worker.settings.alertExportTitle"), t("worker.settings.alertExportBody")),
+      },
+      {
+        id: "a_delete",
+        label: t("worker.settings.accountDelete"),
+        icon: "trash-can-outline",
+        tint: "#DC2626",
+        destructive: true,
+        action: () =>
+          Alert.alert(t("worker.settings.alertDeleteTitle"), t("worker.settings.alertDeleteBody"), [
+            { text: t("common.cancel"), style: "cancel" },
+            { text: t("worker.common.continue"), style: "destructive" },
+          ]),
+      },
+    ],
+    [t],
+  );
 
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Cài đặt Partner"
-        subtitle="Quản lý thông báo, quyền riêng tư và ngôn ngữ."
+        title={t("worker.settings.title")}
+        subtitle={t("worker.settings.subtitle")}
       />
 
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.sectionTitle}>Thông báo</Text>
+        <Text style={styles.sectionTitle}>{t("worker.settings.sectionNotifications")}</Text>
         <View style={[styles.card, workerShadowSoft]}>
-          {notifToggles.map((t, idx) => (
+          {notifToggles.map((item, idx) => (
             <View
-              key={t.id}
+              key={item.id}
               style={[styles.row, idx < notifToggles.length - 1 && styles.rowDivider]}
             >
               <View style={styles.rowIcon}>
-                <MaterialCommunityIcons name={t.icon} size={18} color={C.primary} />
+                <MaterialCommunityIcons name={item.icon} size={18} color={C.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.rowLabel}>{t.label}</Text>
-                {t.description ? <Text style={styles.rowDesc}>{t.description}</Text> : null}
+                <Text style={styles.rowLabel}>{item.label}</Text>
+                {item.description ? <Text style={styles.rowDesc}>{item.description}</Text> : null}
               </View>
               <Switch
-                value={notifs[t.id]}
-                onValueChange={() => setToggle(notifs, setNotifs, t.id)}
+                value={notifs[item.id]}
+                onValueChange={() => setToggle(notifs, setNotifs, item.id)}
                 trackColor={{ true: C.primarySoft, false: "#E2E8F0" }}
-                thumbColor={notifs[t.id] ? C.primary : "#FFFFFF"}
+                thumbColor={notifs[item.id] ? C.primary : "#FFFFFF"}
               />
             </View>
           ))}
         </View>
 
-        <Text style={styles.sectionTitle}>Quyền riêng tư</Text>
+        <Text style={styles.sectionTitle}>{t("worker.settings.sectionPrivacy")}</Text>
         <View style={[styles.card, workerShadowSoft]}>
-          {privacyToggles.map((t, idx) => (
+          {privacyToggles.map((item, idx) => (
             <View
-              key={t.id}
+              key={item.id}
               style={[styles.row, idx < privacyToggles.length - 1 && styles.rowDivider]}
             >
               <View style={styles.rowIcon}>
-                <MaterialCommunityIcons name={t.icon} size={18} color={C.primary} />
+                <MaterialCommunityIcons name={item.icon} size={18} color={C.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.rowLabel}>{t.label}</Text>
-                {t.description ? <Text style={styles.rowDesc}>{t.description}</Text> : null}
+                <Text style={styles.rowLabel}>{item.label}</Text>
+                {item.description ? <Text style={styles.rowDesc}>{item.description}</Text> : null}
               </View>
               <Switch
-                value={privacy[t.id]}
-                onValueChange={() => setToggle(privacy, setPrivacy, t.id)}
+                value={privacy[item.id]}
+                onValueChange={() => setToggle(privacy, setPrivacy, item.id)}
                 trackColor={{ true: C.primarySoft, false: "#E2E8F0" }}
-                thumbColor={privacy[t.id] ? C.primary : "#FFFFFF"}
+                thumbColor={privacy[item.id] ? C.primary : "#FFFFFF"}
               />
             </View>
           ))}
         </View>
 
-        <Text style={styles.sectionTitle}>Ngôn ngữ</Text>
+        <Text style={styles.sectionTitle}>{t("worker.settings.sectionLanguage")}</Text>
         <View style={styles.langRow}>
           {[
-            { id: "vi" as const, label: "Tiếng Việt" },
-            { id: "en" as const, label: "English" },
+            { id: "vi" as const, label: t("worker.settings.langVi") },
+            { id: "en" as const, label: t("worker.settings.langEn") },
           ].map((l) => {
-            const active = l.id === language;
+            const active = l.id === locale;
             return (
               <Pressable
                 key={l.id}
                 style={[styles.langBtn, active && styles.langBtnActive]}
-                onPress={() => setLanguage(l.id)}
+                onPress={() => void setLocale(l.id)}
               >
-                <Text style={[styles.langText, active && styles.langTextActive]}>
-                  {l.label}
-                </Text>
+                <Text style={[styles.langText, active && styles.langTextActive]}>{l.label}</Text>
               </Pressable>
             );
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>Tài khoản</Text>
+        <Text style={styles.sectionTitle}>{t("worker.settings.sectionAccount")}</Text>
         <View style={[styles.card, workerShadowSoft]}>
           {accountActions.map((a, idx) => (
             <Pressable
@@ -246,7 +255,7 @@ export default function WorkerSettingsScreen() {
           ))}
         </View>
 
-        <Text style={styles.versionFooter}>CastNow Partner · v1.0.0</Text>
+        <Text style={styles.versionFooter}>{t("worker.settings.versionText")}</Text>
       </ScrollView>
     </View>
   );

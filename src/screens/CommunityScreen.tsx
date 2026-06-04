@@ -14,6 +14,8 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../contexts/LocaleContext";
+import { communityTopicLabel } from "../lib/communityTopics";
 import CommunityFeedScreen from "./CommunityFeedScreen";
 
 /** Clearance above the floating custom tab bar (see CustomBottomTabBar center button + bar height). */
@@ -59,6 +61,7 @@ const defaultOnboardingState: OnboardingState = {
 };
 
 export default function CommunityScreen() {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const onboardingPagerRef = useRef<ScrollView>(null);
@@ -175,11 +178,8 @@ export default function CommunityScreen() {
             <View style={styles.onboardingPageInner}>
               <View style={styles.stepWrap}>
                 <View style={[styles.stepTopBlock, styles.stepTopBlockFirst]}>
-                  <Text style={styles.welcomeTitle}>Chào mừng bạn đến với cộng đồng CastNow</Text>
-                  <Text style={styles.welcomeDesc}>
-                    Tại đây, bạn có thể kết nối với người dùng khác và chia sẻ những trải nghiệm tuyệt vời
-                    với họ!
-                  </Text>
+                  <Text style={styles.welcomeTitle}>{t("community.onboarding.welcomeTitle")}</Text>
+                  <Text style={styles.welcomeDesc}>{t("community.onboarding.welcomeSub")}</Text>
                 </View>
 
                 <View style={styles.illustrationWrap}>
@@ -237,10 +237,8 @@ export default function CommunityScreen() {
             <View style={styles.onboardingPageInner}>
               <View style={styles.stepWrap}>
                 <View style={[styles.stepTopBlock, styles.stepTopBlockTopics]}>
-                  <Text style={styles.welcomeTitle}>Bạn quan tâm đến nội dung nào?</Text>
-                  <Text style={styles.welcomeDesc}>
-                    Chọn những chủ đề yêu thích để xem được các bài viết phù hợp với bạn nhất.
-                  </Text>
+                  <Text style={styles.welcomeTitle}>{t("community.onboarding.topicsTitle")}</Text>
+                  <Text style={styles.welcomeDesc}>{t("community.onboarding.topicsSub")}</Text>
                 </View>
 
                 <View style={styles.topicWrap}>
@@ -253,7 +251,9 @@ export default function CommunityScreen() {
                         onPress={() => toggleTopic(topic)}
                         style={[styles.topicChip, active && styles.topicChipActive]}
                       >
-                        <Text style={[styles.topicChipText, active && styles.topicChipTextActive]}>{topic}</Text>
+                        <Text style={[styles.topicChipText, active && styles.topicChipTextActive]}>
+                          {communityTopicLabel(t, topic)}
+                        </Text>
                       </Pressable>
                     );
                   })}
@@ -268,8 +268,9 @@ export default function CommunityScreen() {
                     </View>
 
                     <Text style={styles.termsText}>
-                      Tôi đã đọc và hiểu rõ các <Text style={styles.termsLink}>điều khoản sử dụng</Text> cộng
-                      đồng CastNow
+                      {t("community.onboarding.termsPrefix")}
+                      <Text style={styles.termsLink}>{t("community.onboarding.termsLink")}</Text>
+                      {t("community.onboarding.termsSuffix")}
                     </Text>
                   </Pressable>
                 </View>

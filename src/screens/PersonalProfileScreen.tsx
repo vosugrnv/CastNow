@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
+import { BottomTabBarHeightContext } from "@react-navigation/bottom-tabs";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as ImagePicker from "expo-image-picker";
 import {
@@ -19,8 +19,11 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
+import { ImeSafeTextInput } from "@/components/ImeSafeTextInput";
+import { isValidPersonName, sanitizePersonNameInput, usePersonNameInput } from "@/lib/personName";
 import { uploadUserAvatar } from "@/lib/uploadUserAvatar";
 
 const C = {
@@ -52,8 +55,13 @@ function isValidEmail(value: string): boolean {
 }
 
 export default function PersonalProfileScreen() {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
-  const tabBarHeight = useBottomTabBarHeight();
+  const tabBarHeightFromContext = React.useContext(BottomTabBarHeightContext);
+  const tabBarHeight =
+    typeof tabBarHeightFromContext === "number" && tabBarHeightFromContext > 0
+      ? tabBarHeightFromContext
+      : 0;
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const { user, setUser } = useUser();
 
@@ -61,28 +69,36 @@ export default function PersonalProfileScreen() {
     useCallback(() => {
       const tabNav = navigation.getParent();
       if (!tabNav) return;
+      const st = tabNav.getState();
+      if (st?.type !== "tab") return;
       tabNav.setOptions({ tabBarStyle: { display: "none" } });
-      return () => tabNav.setOptions({ tabBarStyle: undefined });
+      return () => {
+        tabNav.setOptions({ tabBarStyle: undefined });
+      };
     }, [navigation]),
   );
 
   const initialName = user?.displayName?.trim() ?? "";
   const initialEmail = user?.email?.trim() ?? "";
 
-  const [name, setName] = useState(initialName);
+  const [nameTouched, setNameTouched] = useState(false);
+  const nameField = usePersonNameInput({
+    initialValue: initialName,
+    remountToken: user?.authUid ?? "",
+    onTouched: () => setNameTouched(true),
+  });
   const [email, setEmail] = useState(initialEmail);
   const [avatarBusy, setAvatarBusy] = useState(false);
 
   useEffect(() => {
-    setName(user?.displayName?.trim() ?? "");
     setEmail(user?.email?.trim() ?? "");
-  }, [user?.authUid, user?.displayName, user?.email]);
+  }, [user?.authUid, user?.email]);
 
   const dirty = useMemo(
     () =>
-      name.trim() !== initialName ||
+      nameField.getValue().trim() !== initialName ||
       email.trim() !== initialEmail,
-    [name, email, initialName, initialEmail],
+    [nameField.tick, email, initialName, initialEmail],
   );
 
   const emailTrimmed = email.trim();
@@ -90,34 +106,34 @@ export default function PersonalProfileScreen() {
   const emailValid = emailTrimmed.length === 0 || isValidEmail(emailTrimmed);
   const showEmailError = emailTrimmed.length > 0 && !emailValid;
 
-  const canSave = dirty && name.trim().length >= 2 && emailValid;
+  const nameValid = isValidPersonName(nameField.getValue());
+  const showNameError = nameTouched && nameField.getValue().trim().length > 0 && !nameValid;
+  const canSave = dirty && nameValid && emailValid;
 
   const phoneLine = formatDisplayPhone(user?.phoneNumber);
 
   const onSave = async () => {
     if (!user?.authUid || !canSave) return;
     if (emailTrimmed.length > 0 && !emailValid) {
-      Alert.alert("Email chưa đúng định dạng", "Vui lòng nhập email dạng your@email.com.");
+      Alert.alert(t("profile.emailInvalidTitle"), t("profile.emailInvalidMsg"));
       return;
     }
     try {
       await setUser({
         ...user,
-        displayName: name.trim(),
+        displayName: sanitizePersonNameInput(nameField.getValue()).trim(),
         email: emailTrimmed ? emailTrimmed : undefined,
       });
-      Alert.alert("Đã cập nhật", "Hồ sơ của bạn đã được lưu.");
+      Alert.alert(t("profile.savedTitle"), t("profile.savedMsg"));
     } catch {
-      Alert.alert("Lỗi", "Không lưu được hồ sơ. Vui lòng thử lại.");
+      Alert.alert(t("common.error"), t("profile.saveFailed"));
     }
   };
 
   const onDeleteHint = () => {
-    Alert.alert(
-      "Xóa tài khoản",
-      "Để xóa tài khoản, vui lòng liên hệ Trợ giúp / hỗ trợ khách hàng. CastNow sẽ bổ sung xóa trong app sau.",
-      [{ text: "Đã hiểu", style: "default" }],
-    );
+    Alert.alert(t("profile.deleteHintTitle"), t("profile.deleteHintMsg"), [
+      { text: t("common.ok"), style: "default" },
+    ]);
   };
 
   const onAvatarPress = () => {
@@ -149,26 +165,20 @@ export default function PersonalProfileScreen() {
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.85,
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ["images"],
     };
 
     try {
       if (mode === "camera") {
         const camPerm = await ImagePicker.requestCameraPermissionsAsync();
         if (!camPerm.granted) {
-          Alert.alert(
-            "Cần quyền Camera",
-            "Để chụp ảnh, hãy cấp quyền trong Cài đặt của thiết bị.",
-          );
+          Alert.alert(t("profile.camPermTitle"), t("profile.camPermMsg"));
           return;
         }
       } else {
         const libPerm = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!libPerm.granted) {
-          Alert.alert(
-            "Cần quyền ảnh",
-            "Để chọn ảnh đại diện, hãy cho phép CastNow truy cập ảnh của bạn.",
-          );
+          Alert.alert(t("misc.photoPermTitle"), t("misc.photoPermMsg"));
           return;
         }
       }
@@ -187,7 +197,7 @@ export default function PersonalProfileScreen() {
       setAvatarBusy(true);
       const publicUrl = await uploadUserAvatar(user.authUid, asset.uri, asset.mimeType ?? null);
       await setUser({ ...user, avatarUri: publicUrl });
-      Alert.alert("Đã lưu", "Ảnh đại diện đã được cập nhật.");
+      Alert.alert(t("profile.savedTitle"), t("profile.avatarSaved"));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const hint =
@@ -208,18 +218,18 @@ export default function PersonalProfileScreen() {
             onPress={() => navigation.goBack()}
             hitSlop={12}
             accessibilityRole="button"
-            accessibilityLabel="Quay lại"
+            accessibilityLabel={t("profile.a11yBack")}
             style={styles.headerIconBtn}
           >
             <Ionicons name="chevron-back" size={26} color={C.text} />
           </Pressable>
-          <Text style={styles.headerTitle}>Hồ sơ cá nhân</Text>
+          <Text style={styles.headerTitle}>{t("misc.personalProfileTitle")}</Text>
           <View style={styles.headerIconPlaceholder} />
         </View>
         <View style={styles.needLogin}>
-          <Text style={styles.needLoginText}>Vui lòng đăng nhập để chỉnh hồ sơ.</Text>
+          <Text style={styles.needLoginText}>{t("profile.needLoginSub")}</Text>
           <Pressable style={styles.needLoginBtn} onPress={() => navigation.goBack()}>
-            <Text style={styles.needLoginBtnText}>Quay lại</Text>
+            <Text style={styles.needLoginBtnText}>{t("profile.goBack")}</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -239,17 +249,17 @@ export default function PersonalProfileScreen() {
               onPress={() => navigation.goBack()}
               hitSlop={12}
               accessibilityRole="button"
-              accessibilityLabel="Quay lại"
+              accessibilityLabel={t("profile.a11yBack")}
               style={styles.headerIconBtn}
             >
               <Ionicons name="chevron-back" size={28} color={C.text} />
             </Pressable>
-            <Text style={styles.headerTitle}>Hồ sơ cá nhân</Text>
+            <Text style={styles.headerTitle}>{t("misc.personalProfileTitle")}</Text>
             <Pressable
               onPress={onDeleteHint}
               hitSlop={12}
               accessibilityRole="button"
-              accessibilityLabel="Tuỳ chọn tài khoản"
+              accessibilityLabel={t("profile.accountOptionsA11y")}
               style={styles.headerIconBtn}
             >
               <Ionicons name="trash-outline" size={24} color={C.text} />
@@ -294,14 +304,19 @@ export default function PersonalProfileScreen() {
 
             <View style={styles.formCard}>
               <View style={styles.cardField}>
-                <Text style={styles.fieldLabel}>Họ và Tên</Text>
-                <TextInput
-                  value={name}
-                  onChangeText={setName}
-                  placeholder="Nhập họ và tên"
+                <Text style={[styles.fieldLabel, showNameError && styles.fieldLabelError]}>
+                  {t("profile.name")}
+                </Text>
+                <ImeSafeTextInput
+                  ref={nameField.inputRef}
+                  {...nameField.imeProps}
+                  placeholder={t("profile.namePlaceholder")}
                   placeholderTextColor={C.labelMuted}
-                  style={styles.fieldInput}
+                  style={[styles.fieldInput, showNameError && styles.fieldInputError]}
                 />
+                {showNameError ? (
+                  <Text style={styles.fieldErrorText}>{t("profile.nameInvalid")}</Text>
+                ) : null}
               </View>
               <View style={styles.cardDivider} />
               <View style={styles.cardField}>

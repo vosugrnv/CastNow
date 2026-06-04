@@ -17,7 +17,7 @@ type Props = {
 
 /**
  * Header chuẩn cho các màn con trong CastNow Partner.
- * Có gradient teal, nút back, tiêu đề và (tuỳ chọn) action phải.
+ * Gradient indigo (cùng tone trang chủ khách).
  */
 export default function WorkerScreenHeader({
   title,
@@ -33,7 +33,7 @@ export default function WorkerScreenHeader({
 
   return (
     <LinearGradient
-      colors={[C.primaryDeep, C.primary, "#14B8A6"]}
+      colors={[C.primaryDeep, C.primary, C.primaryLight]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={[styles.hero, { paddingTop: insets.top + 14 }]}

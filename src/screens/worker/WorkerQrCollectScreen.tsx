@@ -14,6 +14,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
+import { useLocale } from "../../contexts/LocaleContext";
 import { useUser } from "../../contexts/UserContext";
 import {
   formatVnd,
@@ -46,6 +47,7 @@ const presets = [50000, 100000, 200000, 500000];
 
 export default function WorkerQrCollectScreen() {
   const insets = useSafeAreaInsets();
+  const { t } = useLocale();
   const { user } = useUser();
 
   const [amountInput, setAmountInput] = useState("");
@@ -90,21 +92,19 @@ export default function WorkerQrCollectScreen() {
   };
 
   const onShare = async () => {
-    const text = `Mã QR thu tiền CastNow Partner\nNgười nhận: ${user?.displayName ?? "Partner"}\nSố tiền: ${
-      amount > 0 ? formatVnd(amount) : "Tuỳ khách nhập"
-    }\nNội dung: ${note || "Thanh toán buổi chụp / casting CastNow"}`;
+    const text = `${t("worker.qr.title")}\n${user?.displayName ?? t("worker.common.castnowPartner")}\n${amount > 0 ? formatVnd(amount) : t("worker.qr.customerAmount")}\n${note || t("worker.qr.paymentDefault")}`;
     try {
       await Share.share({ message: text });
     } catch {
-      Alert.alert("Chia sẻ", "Không thể mở cửa sổ chia sẻ.");
+      Alert.alert(t("worker.qr.shareTitle"), t("worker.qr.alertShareFail"));
     }
   };
 
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="QR thu tiền"
-        subtitle="Khách quét QR để chuyển khoản trực tiếp vào ví Partner."
+        title={t("worker.qr.title")}
+        subtitle={t("worker.qr.subtitle")}
         rightIcon="share-outline"
         onRightPress={onShare}
       />
@@ -125,10 +125,10 @@ export default function WorkerQrCollectScreen() {
               <Text style={styles.qrHeaderText}>CastNow Partner</Text>
             </View>
             <Text style={styles.qrName} numberOfLines={1}>
-              {user?.displayName ?? "Partner CastNow"}
+              {user?.displayName ?? t("worker.common.castnowPartner")}
             </Text>
             <Text style={styles.qrPhone}>
-              {user?.phoneNumber ? `+84 · ${user.phoneNumber}` : "Đã xác thực"}
+              {user?.phoneNumber ? `+84 · ${user.phoneNumber}` : t("worker.qr.verified")}
             </Text>
           </LinearGradient>
 
@@ -158,17 +158,17 @@ export default function WorkerQrCollectScreen() {
           </View>
 
           <Text style={styles.qrAmount}>
-            {amount > 0 ? formatVnd(amount) : "Khách tự nhập số tiền"}
+            {amount > 0 ? formatVnd(amount) : t("worker.qr.customerAmount")}
           </Text>
           {note ? <Text style={styles.qrNote}>{note}</Text> : null}
         </View>
 
         <View style={[styles.formCard, workerShadowSoft]}>
-          <Text style={styles.label}>Số tiền (VND)</Text>
+          <Text style={styles.label}>{t("worker.qr.amountLabel")}</Text>
           <TextInput
             value={amountInput}
             onChangeText={setAmountInput}
-            placeholder="Để trống nếu để khách tự nhập"
+            placeholder={t("worker.qr.amountPlaceholder")}
             placeholderTextColor={C.textSubtle}
             keyboardType="number-pad"
             style={styles.input}
@@ -184,15 +184,15 @@ export default function WorkerQrCollectScreen() {
               </Pressable>
             ))}
             <Pressable style={styles.presetChip} onPress={() => setAmountInput("")}>
-              <Text style={styles.presetText}>Xoá</Text>
+              <Text style={styles.presetText}>{t("worker.qr.clear")}</Text>
             </Pressable>
           </View>
 
-          <Text style={styles.label}>Nội dung (tuỳ chọn)</Text>
+          <Text style={styles.label}>{t("worker.qr.noteLabel")}</Text>
           <TextInput
             value={note}
             onChangeText={setNote}
-            placeholder="VD: Đơn vệ sinh máy lạnh ngày 6/5"
+            placeholder={t("worker.qr.notePlaceholder")}
             placeholderTextColor={C.textSubtle}
             style={styles.input}
           />
@@ -200,15 +200,12 @@ export default function WorkerQrCollectScreen() {
 
         <View style={[styles.tipsCard, workerShadowSoft]}>
           <MaterialCommunityIcons name="information-outline" size={20} color={C.primary} />
-          <Text style={styles.tipsText}>
-            Tiền chuyển khoản qua QR sẽ ghi nhận vào ví Partner trong vòng 1-3 phút. Vui lòng đối
-            soát ở mục Sao kê chi tiết nếu có chậm trễ.
-          </Text>
+          <Text style={styles.tipsText}>{t("worker.qr.tipsText")}</Text>
         </View>
 
         <Pressable style={styles.shareBtn} onPress={onShare}>
           <Ionicons name="share-social" size={16} color="#FFFFFF" />
-          <Text style={styles.shareBtnText}>Chia sẻ mã QR cho khách</Text>
+          <Text style={styles.shareBtnText}>{t("worker.qr.share")}</Text>
         </Pressable>
       </ScrollView>
     </View>

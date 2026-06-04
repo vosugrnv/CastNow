@@ -20,8 +20,54 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { TERMS_OF_USE_URL } from "../constants/legalUrls";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
-import WorkerModeSwitchButton from "../components/WorkerModeSwitchButton";
+import { useAppMode } from "../contexts/AppModeContext";
+import { useCPoints } from "../contexts/CPointsContext";
+import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
+import { isCastNowPartner } from "../lib/partnerAccess";
+import { canOpenBookingFlow } from "../lib/bookingAuthGate";
+
+type PartnerMgmtScreenRoute =
+  | "PartnerJobProfile"
+  | "PartnerSchedule"
+  | "PartnerServices"
+  | "PartnerServiceArea"
+  | "PartnerSupport"
+  | "PartnerPolicy";
+
+type PartnerManageRow =
+  | {
+      key: "orders";
+      kind: "orders";
+      label: string;
+      icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"];
+      tint: string;
+      soft: string;
+    }
+  | {
+      key: PartnerMgmtScreenRoute;
+      kind: "screen";
+      route: PartnerMgmtScreenRoute;
+      label: string;
+      icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"];
+      tint: string;
+      soft: string;
+    };
+
+type AccountMenuId =
+  | "personalProfile"
+  | "savedAddresses"
+  | "transactionHistory"
+  | "myPromotions"
+  | "favoritePartners"
+  | "blockedList"
+  | "wallet"
+  | "cpoints"
+  | "packages"
+  | "invite"
+  | "help"
+  | "settings"
+  | "about";
 
 type AccountScreenProps = {
   onOpenLogin: () => void;
@@ -29,14 +75,14 @@ type AccountScreenProps = {
   onOpenHelp?: () => void;
   onOpenWorkerApp?: () => void;
   onOpenMemberInfo?: () => void;
-  /** Khi user chưa là Partner và bấm "Đăng ký ngay" trên banner CastNow Partner */
+  /** Khi user chưa là đối tác và chọn «Quản lý đơn casting» — mở luồng đăng ký */
   onRegisterPartner?: () => void;
   /** Admin: màn duyệt đơn Partner */
   onOpenPartnerApplicationsAdmin?: () => void;
 };
 
 type MenuItem = {
-  label: string;
+  id: AccountMenuId;
   icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"];
 };
 
@@ -55,33 +101,35 @@ const cardShadow = Platform.select<ViewStyle>({
 });
 
 const accountMenuLoggedIn: MenuItem[] = [
-  { label: "Hồ sơ cá nhân", icon: "account-outline" },
-  { label: "Địa điểm & đặt lịch", icon: "map-marker-outline" },
-  { label: "Lịch sử giao dịch", icon: "history" },
-  { label: "Ưu đãi của tôi", icon: "gift-outline" },
-  { label: "Mẫu ảnh yêu thích", icon: "account-heart-outline" },
-  { label: "Danh sách chặn", icon: "card-account-phone-outline" },
+  { id: "personalProfile", icon: "account-outline" },
+  { id: "savedAddresses", icon: "map-marker-outline" },
+  { id: "transactionHistory", icon: "history" },
+  { id: "myPromotions", icon: "gift-outline" },
+  { id: "favoritePartners", icon: "account-heart-outline" },
+  { id: "blockedList", icon: "card-account-phone-outline" },
 ];
 
 const utilities: MenuItem[] = [
-  { label: "Ví CastNow", icon: "wallet-outline" },
-  { label: "cPoints & quà", icon: "medal-outline" },
-  { label: "Gói ưu đãi", icon: "ticket-percent-outline" },
-  { label: "Mời bạn bè", icon: "heart-outline" },
+  { id: "wallet", icon: "wallet-outline" },
+  { id: "cpoints", icon: "medal-outline" },
+  { id: "packages", icon: "ticket-percent-outline" },
+  { id: "invite", icon: "heart-outline" },
 ];
 
 const supports: MenuItem[] = [
-  { label: "Trợ giúp", icon: "help-circle-outline" },
-  { label: "Cài đặt", icon: "cog-outline" },
-  { label: "Về CastNow", icon: "information-outline" },
+  { id: "help", icon: "help-circle-outline" },
+  { id: "settings", icon: "cog-outline" },
+  { id: "about", icon: "information-outline" },
 ];
 
 function SectionItem({
   item,
+  label,
   onPress,
   chevronTint,
 }: {
   item: MenuItem;
+  label: string;
   onPress?: () => void;
   chevronTint?: string;
 }) {
@@ -92,7 +140,7 @@ function SectionItem({
         <View style={styles.sectionIconWrap}>
           <MaterialCommunityIcons name={item.icon} size={21} color={C.iconTint} />
         </View>
-        <Text style={styles.sectionItemText}>{item.label}</Text>
+        <Text style={styles.sectionItemText}>{label}</Text>
       </View>
       <Ionicons name="chevron-forward" size={17} color={chevronColor} />
     </>
@@ -115,19 +163,22 @@ function SectionItem({
 
 function MenuGroup({
   items,
+  labelFor,
   chevronTint,
   onItemPress,
 }: {
   items: MenuItem[];
+  labelFor: (item: MenuItem) => string;
   chevronTint?: string;
   onItemPress?: (item: MenuItem) => void;
 }) {
   return (
     <View style={[styles.groupCard, cardShadow]}>
       {items.map((item, index) => (
-        <View key={item.label}>
+        <View key={item.id}>
           <SectionItem
             item={item}
+            label={labelFor(item)}
             chevronTint={chevronTint}
             onPress={onItemPress ? () => onItemPress(item) : undefined}
           />
@@ -160,7 +211,98 @@ export default function AccountScreen({
   onOpenPartnerApplicationsAdmin,
 }: AccountScreenProps) {
   const { user, logout } = useUser();
+  const { t } = useLocale();
+  const { requestWorkerMode } = useAppMode();
+  const { tier } = useCPoints();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
+  const menuLabel = (item: MenuItem) => t(`account.menu.${item.id}`);
+  const partnerUser = isCastNowPartner(user);
+
+  const partnerManageRows: PartnerManageRow[] = useMemo(() => {
+    const ordersRow: PartnerManageRow = {
+      key: "orders",
+      kind: "orders",
+      label: t("account.menu.castingOrders"),
+      icon: "clipboard-text-outline",
+      tint: "#0D9488",
+      soft: "#CCFBF1",
+    };
+    if (!partnerUser) return [ordersRow];
+    const extra: PartnerManageRow[] = [
+      {
+        key: "PartnerJobProfile",
+        kind: "screen",
+        route: "PartnerJobProfile",
+        icon: "card-account-details-outline",
+        tint: "#0D9488",
+        soft: "#CCFBF1",
+        label: t("profile.partnerLabelWorkProfile"),
+      },
+      {
+        key: "PartnerSchedule",
+        kind: "screen",
+        route: "PartnerSchedule",
+        icon: "calendar-clock",
+        tint: "#6366F1",
+        soft: "#E0E7FF",
+        label: t("profile.partnerLabelSchedule"),
+      },
+      {
+        key: "PartnerServices",
+        kind: "screen",
+        route: "PartnerServices",
+        icon: "toolbox-outline",
+        tint: "#6366F1",
+        soft: "#EEF2FF",
+        label: t("worker.profile.menuServices"),
+      },
+      {
+        key: "PartnerServiceArea",
+        kind: "screen",
+        route: "PartnerServiceArea",
+        icon: "map-marker-outline",
+        tint: "#EA580C",
+        soft: "#FFEDD5",
+        label: t("profile.partnerLabelWorkArea"),
+      },
+      {
+        key: "PartnerSupport",
+        kind: "screen",
+        route: "PartnerSupport",
+        icon: "headset",
+        tint: "#8B5CF6",
+        soft: "#EDE9FE",
+        label: t("worker.profile.menuSupport"),
+      },
+      {
+        key: "PartnerPolicy",
+        kind: "screen",
+        route: "PartnerPolicy",
+        icon: "file-document-outline",
+        tint: "#64748B",
+        soft: "#E2E8F0",
+        label: t("worker.profile.menuPolicy"),
+      },
+    ];
+    return [ordersRow, ...extra];
+  }, [partnerUser, t]);
+
+  const onPartnerManageRow = (row: PartnerManageRow) => {
+    if (row.kind === "orders") {
+      if (partnerUser) {
+        onOpenWorkerApp?.();
+      } else {
+        void requestWorkerMode({ onRegisterPartner });
+      }
+      return;
+    }
+    navigation.navigate(row.route);
+  };
+
+  const accountMenuWithoutProfile = useMemo(
+    () => accountMenuLoggedIn.filter((i) => i.id !== "personalProfile"),
+    [],
+  );
 
   const displayName = useMemo(() => {
     if (!user) return "";
@@ -169,18 +311,32 @@ export default function AccountScreen({
       user.phoneNumber?.trim() ||
       user.email?.trim() ||
       "";
-    return raw || "Khách";
-  }, [user]);
+    return raw || t("account.guest");
+  }, [user, t]);
 
   const isLoggedIn = !!user?.authUid;
 
-  const membershipLabel = user?.isVipMember ? "Hội viên VIP" : "Hạng Thành viên";
+  const tierLabelMap = {
+    member: t("member.tierMember"),
+    silver: t("member.tierSilver"),
+    gold: t("member.tierGold"),
+    platinum: t("member.tierPlatinum"),
+  } as const;
+  const membershipLabel = user?.isVipMember
+    ? t("misc.vipMember")
+    : partnerUser
+      ? tierLabelMap[tier]
+      : t("misc.memberTier");
 
   const comingSoon = () => {
-    Alert.alert("CastNow", "Tính năng đang được hoàn thiện.");
+    Alert.alert(t("common.castnow"), t("account.comingSoon"));
   };
 
   const openSavedAddresses = () => {
+    if (!canOpenBookingFlow(user)) {
+      onOpenLogin();
+      return;
+    }
     const tabNav = navigation.getParent();
     (tabNav as { navigate: (name: string, params?: object) => void } | undefined)?.navigate("Home", {
       screen: "BookingFlow",
@@ -192,39 +348,39 @@ export default function AccountScreen({
   };
 
   const handleLoggedInMenuItem = (item: MenuItem) => {
-    if (item.label === "Hồ sơ cá nhân") {
+    if (item.id === "personalProfile") {
       navigation.navigate("PersonalProfile");
       return;
     }
-    if (item.label === "Địa điểm & đặt lịch") {
+    if (item.id === "savedAddresses") {
       openSavedAddresses();
       return;
     }
-    if (item.label === "Lịch sử giao dịch") {
+    if (item.id === "transactionHistory") {
       navigation.navigate("TPay", { initialTab: "history" });
       return;
     }
-    if (item.label === "Ưu đãi của tôi") {
+    if (item.id === "myPromotions") {
       navigation.navigate("Promotions");
       return;
     }
-    if (item.label === "Mẫu ảnh yêu thích") {
-      navigation.navigate("FavoriteTaskers");
+    if (item.id === "favoritePartners") {
+      navigation.navigate("FavoritePartners");
       return;
     }
-    if (item.label === "Danh sách chặn") {
-      navigation.navigate("BlockedTaskers");
+    if (item.id === "blockedList") {
+      navigation.navigate("BlockedPartners");
       return;
     }
     comingSoon();
   };
 
   const handleUtilityItem = (item: MenuItem) => {
-    if (item.label === "Ví CastNow") {
+    if (item.id === "wallet") {
       navigation.navigate("TPay", { initialTab: "account" });
       return;
     }
-    if (item.label === "cPoints & quà") {
+    if (item.id === "cpoints") {
       navigation.navigate("MemberInfo", { entrySource: "account" });
       return;
     }
@@ -232,23 +388,20 @@ export default function AccountScreen({
   };
 
   const handleSupportItem = (item: MenuItem) => {
-    if (item.label === "Trợ giúp") {
+    if (item.id === "help") {
       onOpenHelp?.();
       return;
     }
-    if (item.label === "Cài đặt") {
+    if (item.id === "settings") {
       navigation.navigate("Settings");
       return;
     }
-    if (item.label === "Về CastNow") {
+    if (item.id === "about") {
       const url = TERMS_OF_USE_URL;
       if (url) {
-        Linking.openURL(url).catch(() => Alert.alert("CastNow", "Không mở được liên kết."));
+        Linking.openURL(url).catch(() => Alert.alert(t("common.castnow"), t("account.linkError")));
       } else {
-        Alert.alert(
-          "Về CastNow",
-          "CastNow — nền tảng kết nối người đăng tuyển với mẫu ảnh và ekip chụp, đặt lịch minh bạch và an toàn.",
-        );
+        Alert.alert(t("account.aboutTitle"), t("account.aboutMsg"));
       }
       return;
     }
@@ -256,10 +409,10 @@ export default function AccountScreen({
   };
 
   const confirmLogout = () => {
-    Alert.alert("Đăng xuất", "Bạn có chắc muốn đăng xuất?", [
-      { text: "Hủy", style: "cancel" },
+    Alert.alert(t("account.logoutTitle"), t("account.logoutMsg"), [
+      { text: t("common.cancel"), style: "cancel" },
       {
-        text: "Đăng xuất",
+        text: t("settings.logout"),
         style: "destructive",
         onPress: () => {
           logout().catch(() => {});
@@ -272,7 +425,7 @@ export default function AccountScreen({
     return (
       <SafeAreaView style={styles.safeCanvas} edges={["top"]}>
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <Text style={styles.screenTitle}>Tài khoản</Text>
+          <Text style={styles.screenTitle}>{t("account.screenTitle")}</Text>
 
           <View style={[styles.authCard, cardShadow]}>
             <View style={styles.authIllustrationWrap}>
@@ -281,29 +434,34 @@ export default function AccountScreen({
               </LinearGradient>
             </View>
 
-            <Text style={styles.authTitle}>Bạn chưa đăng nhập/ đăng ký</Text>
-            <Text style={styles.authSubtitle}>Vui lòng đăng nhập/ đăng ký để tiếp tục nhé</Text>
+            <Text style={styles.authTitle}>{t("account.notLoggedInTitle")}</Text>
+            <Text style={styles.authSubtitle}>{t("account.notLoggedInSub")}</Text>
 
             <View style={styles.authButtonsRow}>
               <TouchableOpacity activeOpacity={0.92} style={styles.registerBtn} onPress={onOpenRegister}>
-                <Text style={styles.registerBtnText}>Đăng ký</Text>
+                <Text style={styles.registerBtnText}>{t("account.register")}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity activeOpacity={0.92} style={styles.loginBtn} onPress={onOpenLogin}>
-                <Text style={styles.loginBtnText}>Đăng nhập</Text>
+                <Text style={styles.loginBtnText}>{t("account.login")}</Text>
               </TouchableOpacity>
             </View>
           </View>
 
-          <Text style={styles.sectionHeading}>Tiện ích</Text>
-          <MenuGroup items={utilities} onItemPress={handleUtilityItem} />
-
-          <Text style={styles.sectionHeading}>Hỗ trợ</Text>
+          <Text style={styles.sectionHeading}>{t("account.sectionUtilities")}</Text>
           <MenuGroup
-            items={supports.filter((s) => s.label !== "Về CastNow")}
+            items={utilities.filter((item) => item.id === "wallet")}
+            labelFor={menuLabel}
+            onItemPress={handleUtilityItem}
+          />
+
+          <Text style={styles.sectionHeading}>{t("account.sectionSupport")}</Text>
+          <MenuGroup
+            items={supports.filter((s) => s.id !== "about")}
+            labelFor={menuLabel}
             onItemPress={(item) => {
-              if (item.label === "Trợ giúp") onOpenHelp?.();
-              else if (item.label === "Cài đặt") navigation.navigate("Settings");
+              if (item.id === "help") onOpenHelp?.();
+              else if (item.id === "settings") navigation.navigate("Settings");
               else comingSoon();
             }}
           />
@@ -315,9 +473,15 @@ export default function AccountScreen({
   return (
     <SafeAreaView style={styles.safeCanvas} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Text style={styles.screenTitle}>Tài khoản</Text>
+        <Text style={styles.screenTitle}>{t("account.screenTitle")}</Text>
 
-        <View style={[styles.profileCard, cardShadow]}>
+        <TouchableOpacity
+          style={[styles.profileCard, cardShadow]}
+          activeOpacity={0.92}
+          onPress={() => navigation.navigate("PersonalProfile")}
+          accessibilityRole="button"
+          accessibilityLabel={t("account.menu.personalProfile")}
+        >
           <View style={styles.profileTop}>
             <View style={styles.avatarRing}>
               <View style={styles.avatarOuter}>
@@ -332,46 +496,89 @@ export default function AccountScreen({
               <Text style={styles.profileName} numberOfLines={1}>
                 {displayName}
               </Text>
-              <TouchableOpacity
-                activeOpacity={0.88}
-                onPress={onOpenMemberInfo}
-                disabled={!onOpenMemberInfo}
-                accessibilityRole="button"
-                accessibilityLabel="Thông tin thành viên và điểm thưởng"
-                hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
-              >
-                <LinearGradient
-                  colors={[C.orange, C.orangeDeep]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.memberBadge}
+              {partnerUser ? (
+                <TouchableOpacity
+                  activeOpacity={0.88}
+                  onPress={onOpenMemberInfo}
+                  disabled={!onOpenMemberInfo}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("misc.memberA11y")}
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
                 >
-                  <Text style={styles.memberBadgeText}>{membershipLabel}</Text>
-                </LinearGradient>
-              </TouchableOpacity>
+                  <LinearGradient
+                    colors={[C.orange, C.orangeDeep]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.memberBadge}
+                  >
+                    <Text style={styles.memberBadgeText}>{membershipLabel}</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.memberBadgeStatic}>
+                  <Text style={styles.memberBadgeStaticText}>{membershipLabel}</Text>
+                </View>
+              )}
             </View>
           </View>
-        </View>
+        </TouchableOpacity>
 
-        <Text style={[styles.sectionHeading, styles.sectionHeadingAfterCard]}>Tài khoản</Text>
-        <MenuGroup items={accountMenuLoggedIn} chevronTint={C.chevron} onItemPress={handleLoggedInMenuItem} />
+        <Text style={[styles.sectionHeading, styles.sectionHeadingAfterCard]}>{t("account.sectionBookings")}</Text>
+        <MenuGroup
+          items={accountMenuWithoutProfile}
+          labelFor={menuLabel}
+          chevronTint={C.chevron}
+          onItemPress={handleLoggedInMenuItem}
+        />
+
+        <Text style={styles.sectionHeading}>{t("account.sectionPartnerManagement")}</Text>
+        <View style={[styles.groupCard, cardShadow]}>
+          {partnerManageRows.map((row, index) => (
+            <View key={row.key}>
+              {index > 0 ? <View style={styles.separator} /> : null}
+              <Pressable
+                style={({ pressed }) => [styles.partnerMgmtRow, pressed && styles.sectionItemPressed]}
+                onPress={() => onPartnerManageRow(row)}
+                android_ripple={{ color: "rgba(0,0,0,0.06)" }}
+                accessibilityRole="button"
+                accessibilityLabel={row.label}
+              >
+                <View style={styles.partnerMgmtRowLeft}>
+                  <View style={[styles.partnerMgmtIconWrap, { backgroundColor: row.soft }]}>
+                    <MaterialCommunityIcons name={row.icon} size={20} color={row.tint} />
+                  </View>
+                  <Text style={styles.sectionItemText}>{row.label}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={17} color={C.chevron} />
+              </Pressable>
+            </View>
+          ))}
+        </View>
 
         {user?.role === "admin" ? (
           <>
-            <Text style={styles.sectionHeading}>Quản trị</Text>
-            <MenuGroup
-              items={[{ label: "Duyệt đăng ký mẫu ảnh", icon: "account-check-outline" }]}
-              chevronTint={C.chevron}
-              onItemPress={() => onOpenPartnerApplicationsAdmin?.()}
-            />
+            <Text style={styles.sectionHeading}>{t("account.sectionAdmin")}</Text>
+            <View style={[styles.groupCard, cardShadow]}>
+              <SectionItem
+                item={{ id: "about", icon: "account-check-outline" }}
+                label={t("account.partnerAdmin")}
+                chevronTint={C.chevron}
+                onPress={() => onOpenPartnerApplicationsAdmin?.()}
+              />
+            </View>
           </>
         ) : null}
 
-        <Text style={styles.sectionHeading}>Tiện ích</Text>
-        <MenuGroup items={utilities} chevronTint={C.chevron} onItemPress={handleUtilityItem} />
+        <Text style={styles.sectionHeading}>{t("account.sectionUtilities")}</Text>
+        <MenuGroup
+          items={utilities.filter((item) => partnerUser || item.id !== "cpoints")}
+          labelFor={menuLabel}
+          chevronTint={C.chevron}
+          onItemPress={handleUtilityItem}
+        />
 
-        <Text style={styles.sectionHeading}>Hỗ trợ</Text>
-        <MenuGroup items={supports} chevronTint={C.chevron} onItemPress={handleSupportItem} />
+        <Text style={styles.sectionHeading}>{t("account.sectionSupport")}</Text>
+        <MenuGroup items={supports} labelFor={menuLabel} chevronTint={C.chevron} onItemPress={handleSupportItem} />
 
         <LinearGradient
           colors={["#FFF6EE", "#FFEDD9"]}
@@ -381,13 +588,10 @@ export default function AccountScreen({
         >
           <View style={styles.feedbackRow}>
             <View style={styles.feedbackTextCol}>
-              <Text style={styles.feedbackTitle}>Phản hồi</Text>
-              <Text style={styles.feedbackBody}>
-                CastNow rất mong nhận được phản hồi từ bạn để cải thiện trải nghiệm đặt lịch chụp và kết nối casting ngày một tốt
-                hơn.
-              </Text>
+              <Text style={styles.feedbackTitle}>{t("account.feedbackTitle")}</Text>
+              <Text style={styles.feedbackBody}>{t("account.feedbackBody")}</Text>
               <TouchableOpacity style={styles.feedbackBtn} activeOpacity={0.9} onPress={comingSoon}>
-                <Text style={styles.feedbackBtnText}>Gửi phản hồi</Text>
+                <Text style={styles.feedbackBtnText}>{t("account.feedbackSend")}</Text>
               </TouchableOpacity>
             </View>
             <View style={styles.feedbackIllustration}>
@@ -401,9 +605,6 @@ export default function AccountScreen({
             </View>
           </View>
         </LinearGradient>
-
-        <Text style={styles.sectionHeading}>Chế độ mẫu ảnh</Text>
-        <WorkerModeSwitchButton variant="banner" onRegisterPartner={onRegisterPartner} />
 
         <TouchableOpacity style={styles.logoutBtn} activeOpacity={0.88} onPress={confirmLogout}>
           <Text style={styles.logoutBtnText}>Đăng xuất</Text>
@@ -566,6 +767,20 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 0.2,
   },
+  memberBadgeStatic: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#F3F4F6",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "#E5E7EB",
+  },
+  memberBadgeStaticText: {
+    color: C.textMuted,
+    fontSize: 12,
+    fontWeight: "600",
+  },
 
   sectionHeading: {
     marginTop: 22,
@@ -622,6 +837,29 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     backgroundColor: C.sep,
     marginLeft: 68,
+  },
+
+  partnerMgmtRow: {
+    minHeight: 54,
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: C.card,
+  },
+  partnerMgmtRowLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    flex: 1,
+    paddingVertical: 4,
+  },
+  partnerMgmtIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   feedbackCard: {

@@ -1,5 +1,6 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Image,
@@ -14,6 +15,9 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useLocale } from "../contexts/LocaleContext";
+import { communityTopicLabel, feedTabLabel } from "../lib/communityTopics";
 
 /** Match CustomBottomTabBar floating height + home indicator. */
 const TAB_BAR_CLEARANCE = 92;
@@ -313,12 +317,40 @@ function sortFeedPosts(list: CommunityPost[], mode: SortMode): CommunityPost[] {
   });
 }
 
+/** Bài vừa đăng (id timestamp) luôn nổi đầu danh sách theo chủ đề. */
+function prependUserPosts(list: CommunityPost[]): CommunityPost[] {
+  const userPosts = list.filter((p) => /^\d+$/.test(p.id));
+  const rest = list.filter((p) => !/^\d+$/.test(p.id));
+  return [...userPosts.sort((a, b) => parseInt(b.id, 10) - parseInt(a.id, 10)), ...rest];
+}
+
+/** Bài người dùng đăng trên máy (id = timestamp). */
+const COMMUNITY_USER_POSTS_STORAGE_KEY = "castnow_community_user_posts_v1";
+
+function isUserAuthoredCommunityPostId(id: string): boolean {
+  return /^\d+$/.test(id);
+}
+
+function mergeInitialWithUserPosts(
+  initial: CommunityPost[],
+  userPosts: CommunityPost[],
+): CommunityPost[] {
+  const user = userPosts.filter((p) => isUserAuthoredCommunityPostId(p.id));
+  const userIds = new Set(user.map((p) => p.id));
+  const rest = initial.filter((p) => !userIds.has(p.id));
+  return prependUserPosts([
+    ...user.sort((a, b) => parseInt(b.id, 10) - parseInt(a.id, 10)),
+    ...rest,
+  ]);
+}
+
 export type CommunityFeedScreenProps = {
   /** Chủ đề đã chọn ở onboarding; lọc tab "Đề xuất" khi có ít nhất một chủ đề khớp feed. */
   onboardingTopicPreferences?: string[];
 };
 
 export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }: CommunityFeedScreenProps) {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<FeedTab>("Đề xuất");
   const [posts, setPosts] = useState<CommunityPost[]>(INITIAL_POSTS);
@@ -337,6 +369,39 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
 
   const [searchText, setSearchText] = useState("");
   const [commentText, setCommentText] = useState("");
+
+  const skipPersistUserPostsRef = useRef(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(COMMUNITY_USER_POSTS_STORAGE_KEY);
+        if (cancelled) return;
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setPosts(mergeInitialWithUserPosts(INITIAL_POSTS, parsed as CommunityPost[]));
+        }
+      } catch {
+        /* ignore corrupt storage */
+      } finally {
+        if (!cancelled) {
+          skipPersistUserPostsRef.current = false;
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (skipPersistUserPostsRef.current) return;
+    const userPosts = posts.filter((p) => isUserAuthoredCommunityPostId(p.id));
+    void AsyncStorage.setItem(COMMUNITY_USER_POSTS_STORAGE_KEY, JSON.stringify(userPosts)).catch(
+      () => {},
+    );
+  }, [posts]);
 
   const feedFooterPad = TAB_BAR_CLEARANCE + Math.max(insets.bottom, 8) + 8;
 
@@ -358,7 +423,11 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
     if (activeTab === "Đề xuất") {
       base = posts;
       if (topicPreferenceSet.size > 0) {
-        base = base.filter((post) => topicPreferenceSet.has(post.topic));
+        const narrowed = base.filter(
+          (post) => topicPreferenceSet.has(post.topic) || post.author.name === "Bạn",
+        );
+        // Tránh feed trống khi chủ đề onboarding không khớp bài mẫu nào (sau reload mất bài "Bạn").
+        base = narrowed.length > 0 ? narrowed : posts;
       }
     } else if (activeTab === "Đang hot") {
       base = [...posts];
@@ -379,10 +448,10 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
     }
 
     if (activeTab === "Đang hot" && sortMode === "newest") {
-      return [...filtered].sort((a, b) => engagementScore(b) - engagementScore(a));
+      return prependUserPosts([...filtered].sort((a, b) => engagementScore(b) - engagementScore(a)));
     }
 
-    return sortFeedPosts(filtered, sortMode);
+    return prependUserPosts(sortFeedPosts(filtered, sortMode));
   }, [posts, activeTab, searchText, topicPreferenceSet, sortMode]);
 
   const handleToggleLike = (postId: string) => {
@@ -462,9 +531,11 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
 
     setPosts((current) => [newPost, ...current]);
     setNewPostText("");
+    const topicTab = getTabFromTopic(newPostTopic);
     setNewPostTopic("Chia sẻ");
     setShowCreatePost(false);
-    setActiveTab("Đề xuất");
+    setActiveTab(topicTab);
+    setSortMode("newest");
   };
 
   const renderAvatar = (
@@ -649,7 +720,7 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
           <TouchableOpacity
             style={styles.filterBubble}
             onPress={() => setShowSortSheet(true)}
-            accessibilityLabel="Bộ lọc và sắp xếp"
+            accessibilityLabel={t("community.feed.filterA11y")}
           >
             <Ionicons name="options-outline" size={20} color="#111827" />
           </TouchableOpacity>
@@ -670,7 +741,7 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
                   onPress={() => setActiveTab(tab)}
                 >
                   <Text style={[styles.tabChipText, active && styles.tabChipTextActive]}>
-                    {tab}
+                    {feedTabLabel(t, tab)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -683,7 +754,7 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
             <View style={styles.userAvatarShell}>
               <Ionicons name="person" size={22} color="#E5E7EB" />
             </View>
-            <Text style={styles.composerText}>Chia sẻ cảm nghĩ của bạn</Text>
+            <Text style={styles.composerText}>{t("community.feed.composerPlaceholder")}</Text>
           </View>
 
           <Ionicons name="image" size={24} color="#475569" />

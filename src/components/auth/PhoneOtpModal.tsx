@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocale } from "../../contexts/LocaleContext";
 import { sendSmsOtp, verifySmsOtp } from "../../lib/smsOtpApi";
 
 type Props = {
@@ -29,12 +30,14 @@ function normalizePhone(value: string) {
 export default function PhoneOtpModal({
   visible,
   title,
-  description = "Chúng tôi gửi mã OTP qua SMS. Đảm bảo đã cấu hình EXPO_PUBLIC_SMS_API_KEY trong .env.",
+  description,
   initialPhone = "",
   onCancel,
   onVerified,
 }: Props) {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
+  const descText = description ?? t("auth.otp.defaultDescription");
   const [phone, setPhone] = useState(initialPhone);
   const [otp, setOtp] = useState("");
   const [step, setStep] = useState<"phone" | "otp">("phone");
@@ -61,7 +64,7 @@ export default function PhoneOtpModal({
 
   const handleSend = async () => {
     if (!isValidPhone) {
-      setErrorText("Nhập số điện thoại Việt Nam hợp lệ (bắt đầu 0).");
+      setErrorText(t("auth.otp.phoneInvalid"));
       return;
     }
     setErrorText("");
@@ -71,7 +74,7 @@ export default function PhoneOtpModal({
       setStep("otp");
       setOtp("");
     } catch (e: unknown) {
-      setErrorText(e instanceof Error ? e.message : "Không gửi được mã OTP.");
+      setErrorText(e instanceof Error ? e.message : t("auth.otp.sendFailed"));
     } finally {
       setSending(false);
     }
@@ -79,7 +82,7 @@ export default function PhoneOtpModal({
 
   const handleVerify = async () => {
     if (!isValidPhone) {
-      setErrorText("Số điện thoại không hợp lệ.");
+      setErrorText(t("auth.otp.phoneInvalidShort"));
       return;
     }
     setErrorText("");
@@ -90,7 +93,7 @@ export default function PhoneOtpModal({
       setPhone(initialPhone);
       onVerified(normalizedPhone);
     } catch (e: unknown) {
-      setErrorText(e instanceof Error ? e.message : "Mã OTP không đúng hoặc đã hết hạn.");
+      setErrorText(e instanceof Error ? e.message : t("auth.otp.verifyFailed"));
     } finally {
       setVerifying(false);
     }
@@ -106,9 +109,9 @@ export default function PhoneOtpModal({
           </View>
 
           <Text style={styles.title}>{title}</Text>
-          {description ? <Text style={styles.desc}>{description}</Text> : null}
+          {descText ? <Text style={styles.desc}>{descText}</Text> : null}
 
-          <Text style={styles.label}>Số điện thoại</Text>
+          <Text style={styles.label}>{t("auth.otp.phoneLabel")}</Text>
           <View
             style={[styles.inputWrap, phone.length > 0 && !isValidPhone ? styles.inputWrapErr : null]}
           >
@@ -127,13 +130,13 @@ export default function PhoneOtpModal({
 
           {step === "otp" ? (
             <>
-              <Text style={[styles.label, { marginTop: 14 }]}>Mã OTP</Text>
+              <Text style={[styles.label, { marginTop: 14 }]}>{t("auth.otp.codeLabel")}</Text>
               <View style={styles.inputWrap}>
                 <Feather name="hash" size={18} color="#6366F1" style={{ marginRight: 8 }} />
                 <TextInput
                   value={otp}
                   onChangeText={setOtp}
-                  placeholder="Nhập mã gồm 4–10 số"
+                  placeholder={t("auth.otp.codePlaceholder")}
                   placeholderTextColor="#9A9AA4"
                   keyboardType="number-pad"
                   style={styles.input}
@@ -150,7 +153,7 @@ export default function PhoneOtpModal({
               disabled={!isValidPhone || sending}
               onPress={handleSend}
             >
-              {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Gửi mã OTP</Text>}
+              {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{t("auth.otp.send")}</Text>}
             </TouchableOpacity>
           ) : (
             <View style={{ gap: 10, marginTop: 8 }}>
@@ -159,7 +162,7 @@ export default function PhoneOtpModal({
                 disabled={verifying || otp.trim().length < 4}
                 onPress={handleVerify}
               >
-                {verifying ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Xác nhận</Text>}
+                {verifying ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{t("auth.otp.confirm")}</Text>}
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
@@ -168,13 +171,13 @@ export default function PhoneOtpModal({
                   setErrorText("");
                 }}
               >
-                <Text style={styles.secondaryLink}>Đổi số điện thoại</Text>
+                <Text style={styles.secondaryLink}>{t("auth.otp.changePhone")}</Text>
               </TouchableOpacity>
             </View>
           )}
 
           <TouchableOpacity style={styles.closeGhost} onPress={handleDismiss}>
-            <Text style={styles.closeGhostText}>Đóng</Text>
+            <Text style={styles.closeGhostText}>{t("common.close")}</Text>
           </TouchableOpacity>
         </View>
       </View>

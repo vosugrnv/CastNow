@@ -32,6 +32,10 @@ export interface UserData {
   partnerApplicationId?: string;
   partnerApplicationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   partnerRoleApprovedAt?: string;
+  /** Đơn partner mới nhất: model | photographer */
+  partnerRegistrationKind?: 'model' | 'photographer';
+  /** Số đơn casting đã chốt (marketplace_job_invoices của worker). */
+  partnerCastingInvoicesCount?: number;
   partnerRoleNoticeSeenAt?: string;
   selectedCity?: string;
 }

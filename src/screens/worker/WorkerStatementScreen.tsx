@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -7,9 +8,21 @@ import {
   Text,
   View,
 } from "react-native";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../../contexts/LocaleContext";
+import { useUser } from "../../contexts/UserContext";
+import { isSupabaseConfigured } from "../../lib/supabase";
+import { listCustomerWalletTransactions, type WalletTransaction } from "../../lib/supabaseService";
+import {
+  formatWalletTxDayHeading,
+  formatWalletTxTime,
+  walletTxListItemTitle,
+  workerWalletAmountSign,
+  workerWalletRowKind,
+} from "../../lib/workerWalletTxDisplay";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
 import {
   formatVnd,
@@ -18,92 +31,217 @@ import {
   workerShadowSoft,
 } from "../../theme/workerTheme";
 
-type TxKind = "earning" | "topup" | "withdraw" | "fee" | "bonus";
-type Tx = {
+type StmtKind = "earning" | "topup" | "withdraw" | "adjustment" | "other";
+
+type StmtRow = {
   id: string;
-  kind: TxKind;
+  kind: StmtKind;
   title: string;
   meta: string;
   amount: number;
-  date: string;
-  day: string;
+  sign: "+" | "-";
+  createdAt: string;
 };
 
-const meta: Record<TxKind, { icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"]; label: string; color: string; bg: string; sign: "+" | "-" }> = {
-  earning: { icon: "cash-plus", label: "Thu nhập", color: "#166534", bg: "#DCFCE7", sign: "+" },
-  topup: { icon: "arrow-down-bold-circle-outline", label: "Nạp tiền", color: "#0369A1", bg: "#E0F2FE", sign: "+" },
-  withdraw: { icon: "arrow-up-bold-circle-outline", label: "Rút tiền", color: "#B91C1C", bg: "#FEE2E2", sign: "-" },
-  fee: { icon: "alert-octagon-outline", label: "Phí nền tảng", color: "#92400E", bg: "#FEF3C7", sign: "-" },
-  bonus: { icon: "gift-outline", label: "Thưởng CastNow", color: "#6D28D9", bg: "#EDE9FE", sign: "+" },
-};
+function mapStmtKind(tx: WalletTransaction): StmtKind {
+  const k = workerWalletRowKind(tx);
+  if (k === "earning" || k === "topup" || k === "withdraw" || k === "adjustment") return k;
+  const ty = (tx.txType || "").toLowerCase();
+  if (ty === "refund") return "topup";
+  return "other";
+}
 
-const transactions: Tx[] = [
-  { id: "t1", kind: "earning", title: "Đơn WO-1024 · Dọn dẹp nhà", meta: "Khách: Ngọc Mai", amount: 420000, date: "06/05 · 15:00", day: "Hôm nay" },
-  { id: "t2", kind: "fee", title: "Phí nền tảng đơn WO-1024", meta: "Tỉ lệ 15%", amount: 63000, date: "06/05 · 15:00", day: "Hôm nay" },
-  { id: "t3", kind: "earning", title: "Đơn WO-1023 · Vệ sinh máy lạnh", meta: "Khách: Lan Chi", amount: 350000, date: "06/05 · 11:00", day: "Hôm nay" },
-  { id: "t4", kind: "withdraw", title: "Rút về Vietcombank ••0193", meta: "Lệnh rút #WD-3221", amount: 1200000, date: "05/05 · 20:10", day: "Hôm qua" },
-  { id: "t5", kind: "earning", title: "Đơn WO-1018 · Vệ sinh máy lạnh", meta: "Khách: Lan Chi", amount: 350000, date: "05/05 · 15:40", day: "Hôm qua" },
-  { id: "t6", kind: "bonus", title: "Thưởng đào tạo: Vệ sinh chuyên sâu", meta: "Hoàn thành khoá", amount: 80000, date: "04/05 · 09:00", day: "04/05" },
-  { id: "t7", kind: "topup", title: "Nạp ví từ MoMo", meta: "Mã GD #TP-9912", amount: 300000, date: "04/05 · 08:30", day: "04/05" },
-  { id: "t8", kind: "earning", title: "Đơn WO-1011 · Dọn dẹp theo giờ", meta: "Khách: Hoàng Long", amount: 300000, date: "03/05 · 10:30", day: "03/05" },
-];
-
-const filterTabs: { id: "all" | "income" | "expense"; label: string }[] = [
-  { id: "all", label: "Tất cả" },
-  { id: "income", label: "Tiền vào" },
-  { id: "expense", label: "Tiền ra" },
-];
-
-const periodTabs: { id: "today" | "week" | "month" | "all"; label: string }[] = [
-  { id: "today", label: "Hôm nay" },
-  { id: "week", label: "7 ngày" },
-  { id: "month", label: "30 ngày" },
-  { id: "all", label: "Tất cả" },
-];
+function inPeriod(iso: string, period: "today" | "week" | "month" | "all"): boolean {
+  if (period === "all") return true;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  if (period === "today") {
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  }
+  if (period === "week") {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - 6);
+    return d >= start && d <= now;
+  }
+  if (period === "month") {
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+  }
+  return true;
+}
 
 export default function WorkerStatementScreen() {
   const insets = useSafeAreaInsets();
+  const { t, locale } = useLocale();
+  const { user } = useUser();
+  const uid = user?.authUid?.trim() ?? "";
+
   const [tab, setTab] = useState<"all" | "income" | "expense">("all");
   const [period, setPeriod] = useState<"today" | "week" | "month" | "all">("week");
+  const [raw, setRaw] = useState<WalletTransaction[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!uid || !isSupabaseConfigured) {
+      setRaw([]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const txs = await listCustomerWalletTransactions(uid, 120);
+      setRaw(txs);
+    } finally {
+      setLoading(false);
+    }
+  }, [uid]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
+
+  const meta = useMemo(
+    () =>
+      ({
+        earning: {
+          icon: "cash-plus" as const,
+          label: t("worker.statement.typeEarning"),
+          color: "#166534",
+          bg: "#DCFCE7",
+          sign: "+" as const,
+        },
+        topup: {
+          icon: "arrow-down-bold-circle-outline" as const,
+          label: t("worker.wallet.txLabelTopup"),
+          color: "#0369A1",
+          bg: "#E0F2FE",
+          sign: "+" as const,
+        },
+        withdraw: {
+          icon: "arrow-up-bold-circle-outline" as const,
+          label: t("worker.statement.typeWithdraw"),
+          color: "#B91C1C",
+          bg: "#FEE2E2",
+          sign: "-" as const,
+        },
+        adjustment: {
+          icon: "swap-horizontal" as const,
+          label: t("worker.statement.typeAdjustment"),
+          color: "#92400E",
+          bg: "#FEF3C7",
+          sign: "-" as const,
+        },
+        other: {
+          icon: "wallet-outline" as const,
+          label: t("worker.statement.typeOther"),
+          color: "#475569",
+          bg: "#F1F5F9",
+          sign: "+" as const,
+        },
+      }) satisfies Record<
+        StmtKind,
+        {
+          icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"];
+          label: string;
+          color: string;
+          bg: string;
+          sign: "+" | "-";
+        }
+      >,
+    [t],
+  );
+
+  const rows = useMemo(() => {
+    const out: StmtRow[] = [];
+    for (const tx of raw) {
+      const st = (tx.status || "").toLowerCase();
+      if (st === "failed" || st === "cancelled") continue;
+      if (!inPeriod(tx.createdAt, period)) continue;
+
+      const kind = mapStmtKind(tx);
+      const { sign, abs } = workerWalletAmountSign(tx);
+      const m = meta[kind];
+      const fallback =
+        kind === "earning"
+          ? t("worker.wallet.txFallbackEarning")
+          : kind === "topup"
+            ? t("worker.wallet.txFallbackTopup")
+            : t("worker.wallet.txFallbackOther");
+      const title = walletTxListItemTitle(tx, fallback);
+      const statusBit = st !== "succeeded" ? ` · ${t("worker.wallet.txStatusPending")}` : "";
+      const metaLine = `${m.label}${statusBit} · ${formatWalletTxTime(tx.createdAt, locale)}`;
+      out.push({
+        id: tx.id,
+        kind,
+        title,
+        meta: metaLine,
+        amount: abs,
+        sign,
+        createdAt: tx.createdAt,
+      });
+    }
+    out.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return out;
+  }, [locale, meta, period, raw, t]);
 
   const filtered = useMemo(() => {
-    let list = transactions;
-    if (tab === "income") {
-      list = list.filter((t) => meta[t.kind].sign === "+");
-    } else if (tab === "expense") {
-      list = list.filter((t) => meta[t.kind].sign === "-");
-    }
-    return list;
-  }, [tab]);
+    if (tab === "income") return rows.filter((r) => r.sign === "+");
+    if (tab === "expense") return rows.filter((r) => r.sign === "-");
+    return rows;
+  }, [rows, tab]);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, Tx[]>();
-    for (const t of filtered) {
-      if (!map.has(t.day)) map.set(t.day, []);
-      map.get(t.day)!.push(t);
+    const map = new Map<string, StmtRow[]>();
+    for (const r of filtered) {
+      const day = formatWalletTxDayHeading(r.createdAt, locale, {
+        today: t("worker.wallet.dayToday"),
+        yesterday: t("worker.wallet.dayYesterday"),
+      });
+      if (!map.has(day)) map.set(day, []);
+      map.get(day)!.push(r);
     }
     return Array.from(map.entries());
-  }, [filtered]);
+  }, [filtered, locale, t]);
 
   const summary = useMemo(() => {
     let income = 0;
     let expense = 0;
-    for (const t of filtered) {
-      const sign = meta[t.kind].sign;
-      if (sign === "+") income += t.amount;
-      else expense += t.amount;
+    for (const r of filtered) {
+      if (r.sign === "+") income += r.amount;
+      else expense += r.amount;
     }
     return { income, expense, net: income - expense };
   }, [filtered]);
 
+  const filterTabs: { id: "all" | "income" | "expense"; label: string }[] = useMemo(
+    () => [
+      { id: "all", label: t("worker.statement.filterAll") },
+      { id: "income", label: t("worker.statement.filterIncome") },
+      { id: "expense", label: t("worker.statement.filterExpense") },
+    ],
+    [t],
+  );
+
+  const periodTabs: { id: "today" | "week" | "month" | "all"; label: string }[] = useMemo(
+    () => [
+      { id: "today", label: t("worker.statement.periodToday") },
+      { id: "week", label: t("worker.statement.periodWeek") },
+      { id: "month", label: t("worker.statement.periodMonth") },
+      { id: "all", label: t("worker.statement.periodAll") },
+    ],
+    [t],
+  );
+
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Sao kê chi tiết"
-        subtitle="Theo dõi mọi giao dịch trong ví Partner."
+        title={t("worker.statement.title")}
+        subtitle={t("worker.statement.subtitle")}
         rightIcon="download-outline"
         onRightPress={() =>
-          Alert.alert("Xuất sao kê", "Tệp PDF sẽ được gửi qua email trong 5 phút.")
+          Alert.alert(t("worker.statement.exportAlertTitle"), t("worker.statement.exportAlertBody"))
         }
       />
 
@@ -111,19 +249,26 @@ export default function WorkerStatementScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         showsVerticalScrollIndicator={false}
       >
+        {loading ? (
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={C.primary} />
+            <Text style={styles.loadingText}>{t("worker.statement.loading")}</Text>
+          </View>
+        ) : null}
+
         <View style={[styles.summaryCard, workerShadowSoft]}>
           <View style={styles.summaryItem}>
-            <Text style={styles.summaryLabel}>Tiền vào</Text>
+            <Text style={styles.summaryLabel}>{t("worker.statement.summaryIn")}</Text>
             <Text style={[styles.summaryValue, { color: "#166534" }]}>+{formatVnd(summary.income)}</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
-            <Text style={styles.summaryLabel}>Tiền ra</Text>
+            <Text style={styles.summaryLabel}>{t("worker.statement.summaryOut")}</Text>
             <Text style={[styles.summaryValue, { color: "#B91C1C" }]}>-{formatVnd(summary.expense)}</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
-            <Text style={styles.summaryLabel}>Số dư ròng</Text>
+            <Text style={styles.summaryLabel}>{t("worker.statement.summaryNet")}</Text>
             <Text style={[styles.summaryValue, { color: C.primary }]}>
               {summary.net >= 0 ? "+" : "-"}
               {formatVnd(Math.abs(summary.net))}
@@ -132,15 +277,15 @@ export default function WorkerStatementScreen() {
         </View>
 
         <View style={styles.tabRow}>
-          {filterTabs.map((t) => {
-            const active = t.id === tab;
+          {filterTabs.map((x) => {
+            const active = x.id === tab;
             return (
               <Pressable
-                key={t.id}
+                key={x.id}
                 style={[styles.tabBtn, active && styles.tabBtnActive]}
-                onPress={() => setTab(t.id)}
+                onPress={() => setTab(x.id)}
               >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t.label}</Text>
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>{x.label}</Text>
               </Pressable>
             );
           })}
@@ -159,9 +304,7 @@ export default function WorkerStatementScreen() {
                 style={[styles.periodBtn, active && styles.periodBtnActive]}
                 onPress={() => setPeriod(p.id)}
               >
-                <Text style={[styles.periodText, active && styles.periodTextActive]}>
-                  {p.label}
-                </Text>
+                <Text style={[styles.periodText, active && styles.periodTextActive]}>{p.label}</Text>
               </Pressable>
             );
           })}
@@ -170,18 +313,18 @@ export default function WorkerStatementScreen() {
         {grouped.length === 0 ? (
           <View style={[styles.emptyCard, workerShadowSoft]}>
             <MaterialCommunityIcons name="text-search" size={36} color={C.textSubtle} />
-            <Text style={styles.emptyText}>Chưa có giao dịch trong khoảng này</Text>
+            <Text style={styles.emptyText}>{t("worker.wallet.historyEmpty")}</Text>
           </View>
         ) : (
           grouped.map(([day, list]) => (
             <View key={day} style={{ gap: 8 }}>
               <Text style={styles.dayHeading}>{day}</Text>
               <View style={[styles.list, workerShadowSoft]}>
-                {list.map((t, idx) => {
-                  const m = meta[t.kind];
+                {list.map((row, idx) => {
+                  const m = meta[row.kind];
                   return (
                     <View
-                      key={t.id}
+                      key={row.id}
                       style={[styles.item, idx < list.length - 1 && styles.itemDivider]}
                     >
                       <View style={[styles.itemIcon, { backgroundColor: m.bg }]}>
@@ -189,20 +332,17 @@ export default function WorkerStatementScreen() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.itemTitle} numberOfLines={2}>
-                          {t.title}
+                          {row.title}
                         </Text>
-                        <Text style={styles.itemMeta} numberOfLines={1}>
-                          {m.label} · {t.meta} · {t.date}
+                        <Text style={styles.itemMeta} numberOfLines={2}>
+                          {row.meta}
                         </Text>
                       </View>
                       <Text
-                        style={[
-                          styles.itemAmount,
-                          { color: m.sign === "+" ? "#166534" : "#B91C1C" },
-                        ]}
+                        style={[styles.itemAmount, { color: row.sign === "+" ? "#166534" : "#B91C1C" }]}
                       >
-                        {m.sign}
-                        {formatVnd(t.amount)}
+                        {row.sign}
+                        {formatVnd(row.amount)}
                       </Text>
                     </View>
                   );
@@ -214,10 +354,12 @@ export default function WorkerStatementScreen() {
 
         <Pressable
           style={styles.exportBtn}
-          onPress={() => Alert.alert("Xuất sao kê", "Bản PDF sẽ gửi qua email đăng ký Partner.")}
+          onPress={() =>
+            Alert.alert(t("worker.statement.exportAlertTitle"), t("worker.statement.exportAlertBody"))
+          }
         >
-          <Ionicons name="document-text-outline" size={16} color={C.primary} />
-          <Text style={styles.exportText}>Xuất bản sao kê PDF / Excel</Text>
+          <MaterialCommunityIcons name="file-chart-outline" size={16} color={C.primary} />
+          <Text style={styles.exportText}>{t("worker.statement.export")}</Text>
         </Pressable>
       </ScrollView>
     </View>
@@ -227,6 +369,14 @@ export default function WorkerStatementScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   content: { paddingHorizontal: 16, paddingTop: 16, gap: 12 },
+
+  loadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 4,
+  },
+  loadingText: { color: C.textMuted, fontSize: 13, fontWeight: "600" },
 
   summaryCard: {
     flexDirection: "row",

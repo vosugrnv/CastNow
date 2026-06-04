@@ -14,12 +14,13 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
 import { isSupabaseConfigured } from "../lib/supabase";
 import {
-  listCustomerBlockedWorkers,
-  removeCustomerBlockedWorker,
-  type CustomerTaskerSummary,
+  listCustomerFavoriteWorkers,
+  removeCustomerFavoriteWorker,
+  type CustomerPartnerSummary,
 } from "../lib/supabaseService";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
 
@@ -30,14 +31,14 @@ const C = {
   muted: "#8E8E93",
   teal: "#0D9488",
   line: "#E5E5EA",
-  danger: "#B91C1C",
 };
 
-export default function BlockedTaskersScreen() {
+export default function FavoritePartnersScreen() {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const { user } = useUser();
-  const [items, setItems] = useState<CustomerTaskerSummary[]>([]);
+  const [items, setItems] = useState<CustomerPartnerSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
   const customerId = user?.authUid ?? "";
@@ -50,7 +51,7 @@ export default function BlockedTaskersScreen() {
     }
     setLoading(true);
     try {
-      const data = await listCustomerBlockedWorkers(customerId);
+      const data = await listCustomerFavoriteWorkers(customerId);
       setItems(data);
     } catch {
       setItems([]);
@@ -69,15 +70,16 @@ export default function BlockedTaskersScreen() {
     }, [load, navigation]),
   );
 
-  const onUnblock = (row: CustomerTaskerSummary) => {
-    Alert.alert("Bỏ chặn?", `${row.displayName} sẽ có thể thấy tin casting và lịch chụp bạn đăng sau này.`, [
-      { text: "Hủy", style: "cancel" },
+  const onRemove = (row: CustomerPartnerSummary) => {
+    Alert.alert(t("misc.favoritesUnfavoriteTitle"), t("misc.favoritesUnfavoriteMsg", { name: row.displayName }), [
+      { text: t("common.cancel"), style: "cancel" },
       {
-        text: "Bỏ chặn",
+        text: t("misc.favoritesRemoveBtn"),
+        style: "destructive",
         onPress: () => {
-          removeCustomerBlockedWorker(customerId, row.workerId)
+          removeCustomerFavoriteWorker(customerId, row.workerId)
             .then(() => load())
-            .catch(() => Alert.alert("Lỗi", "Chưa cập nhật được."));
+            .catch(() => Alert.alert(t("common.error"), t("activity.favoriteError")));
         },
       },
     ]);
@@ -89,17 +91,15 @@ export default function BlockedTaskersScreen() {
         <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={26} color={C.text} />
         </Pressable>
-        <Text style={styles.title}>Danh sách chặn</Text>
+        <Text style={styles.title}>{t("misc.favoritesTitle")}</Text>
         <View style={styles.backBtn} />
       </View>
 
       {!customerId || !isSupabaseConfigured ? (
         <View style={styles.emptyWrap}>
-          <MaterialCommunityIcons name="account-cancel-outline" size={48} color={C.muted} />
-          <Text style={styles.emptyTitle}>Đăng nhập để quản lý chặn</Text>
-          <Text style={styles.emptySub}>
-            Mẫu ảnh bị chặn sẽ không thấy tin casting và lịch chụp bạn đăng.
-          </Text>
+          <MaterialCommunityIcons name="heart-outline" size={48} color={C.muted} />
+          <Text style={styles.emptyTitle}>{t("misc.favoritesNeedLoginTitle")}</Text>
+          <Text style={styles.emptySub}>{t("misc.favoritesNeedLoginSub")}</Text>
         </View>
       ) : loading ? (
         <View style={styles.center}>
@@ -107,11 +107,9 @@ export default function BlockedTaskersScreen() {
         </View>
       ) : items.length === 0 ? (
         <View style={styles.emptyWrap}>
-          <MaterialCommunityIcons name="shield-check-outline" size={48} color={C.muted} />
-          <Text style={styles.emptyTitle}>Chưa chặn mẫu ảnh nào</Text>
-          <Text style={styles.emptySub}>
-            Sau khi hoàn thành buổi chụp hoặc casting, bạn có thể chặn trong màn Hoạt động.
-          </Text>
+          <MaterialCommunityIcons name="account-heart-outline" size={48} color={C.muted} />
+          <Text style={styles.emptyTitle}>{t("misc.favoritesEmptyTitle")}</Text>
+          <Text style={styles.emptySub}>{t("misc.favoritesEmptySub")}</Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -127,10 +125,9 @@ export default function BlockedTaskersScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{row.displayName}</Text>
                 {row.phone ? <Text style={styles.phone}>{row.phone}</Text> : null}
-                <Text style={styles.hint}>Không hiển thị tin casting / lịch chụp bạn đăng cho mẫu ảnh này</Text>
               </View>
-              <Pressable onPress={() => onUnblock(row)} hitSlop={8} style={styles.unblock}>
-                <Text style={styles.unblockText}>Bỏ chặn</Text>
+              <Pressable onPress={() => onRemove(row)} hitSlop={8} style={styles.trash}>
+                <Ionicons name="heart-dislike-outline" size={22} color={C.muted} />
               </Pressable>
             </View>
           ))}
@@ -174,15 +171,7 @@ const styles = StyleSheet.create({
   },
   name: { fontSize: 16, fontWeight: "800", color: C.text },
   phone: { marginTop: 2, fontSize: 13, color: C.muted },
-  hint: { marginTop: 4, fontSize: 11, color: C.danger, fontWeight: "600" },
-  unblock: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: C.line,
-  },
-  unblockText: { fontSize: 13, fontWeight: "800", color: C.teal },
+  trash: { padding: 8 },
   emptyWrap: { flex: 1, padding: 24, alignItems: "center", justifyContent: "center" },
   emptyTitle: { marginTop: 12, fontSize: 17, fontWeight: "800", color: C.text, textAlign: "center" },
   emptySub: { marginTop: 8, fontSize: 14, color: C.muted, textAlign: "center", lineHeight: 20 },

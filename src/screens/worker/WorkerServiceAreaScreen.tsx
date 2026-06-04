@@ -1,135 +1,144 @@
-import React, { useMemo, useState } from "react";
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SearchableSelectModal } from "../../components/worker/SearchableSelectModal";
+import { useLocale } from "../../contexts/LocaleContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
 import { useUser } from "../../contexts/UserContext";
+import { VN_PROVINCE_WARDS, type VnProvinceWards } from "../../data/vnProvinceWards";
+import { isSupabaseConfigured } from "../../lib/supabase";
+import { foldVnCityLabel, vnMetroKeyFromCityLabel } from "../../lib/vnCityMatch";
+import { syncPartnerCastingAreaPrefs } from "../../lib/supabaseService";
+import {
+  loadWorkerServiceAreaPrefs,
+  saveWorkerServiceAreaPrefs,
+  type WorkerServiceAreaPersisted,
+} from "../../lib/workerPartnerPrefs";
 import {
   workerColors as C,
   workerRadius,
   workerShadowSoft,
 } from "../../theme/workerTheme";
 
-type City = {
-  id: string;
-  name: string;
-  districts: string[];
-};
-
-const cities: City[] = [
-  {
-    id: "hanoi",
-    name: "Hà Nội",
-    districts: [
-      "Cầu Giấy",
-      "Đống Đa",
-      "Hai Bà Trưng",
-      "Hoàn Kiếm",
-      "Thanh Xuân",
-      "Hà Đông",
-      "Nam Từ Liêm",
-      "Bắc Từ Liêm",
-      "Long Biên",
-      "Hoàng Mai",
-      "Tây Hồ",
-      "Ba Đình",
-    ],
-  },
-  {
-    id: "hcm",
-    name: "TP.HCM",
-    districts: [
-      "Quận 1",
-      "Quận 3",
-      "Quận 4",
-      "Quận 5",
-      "Quận 7",
-      "Quận 10",
-      "Quận 11",
-      "Quận Bình Thạnh",
-      "Quận Phú Nhuận",
-      "Quận Tân Bình",
-      "Quận Tân Phú",
-      "TP. Thủ Đức",
-      "Quận Gò Vấp",
-    ],
-  },
-  {
-    id: "danang",
-    name: "Đà Nẵng",
-    districts: ["Hải Châu", "Thanh Khê", "Sơn Trà", "Ngũ Hành Sơn", "Liên Chiểu", "Cẩm Lệ"],
-  },
-];
-
-const radiusOptions = [3, 5, 10, 15, 20, 30];
+function resolveProvinceFromProfile(city: string): VnProvinceWards {
+  const raw = city.trim();
+  const metro = vnMetroKeyFromCityLabel(raw);
+  if (metro === "hcm") {
+    const p = VN_PROVINCE_WARDS.find((x) => foldVnCityLabel(x.name).includes("hochiminh"));
+    if (p) return p;
+  }
+  if (metro === "hanoi") {
+    const p = VN_PROVINCE_WARDS.find(
+      (x) => foldVnCityLabel(x.name).includes("hanoi") && foldVnCityLabel(x.name).includes("thanhpho"),
+    );
+    if (p) return p;
+  }
+  if (metro === "danang") {
+    const p = VN_PROVINCE_WARDS.find((x) => foldVnCityLabel(x.name).includes("danang"));
+    if (p) return p;
+  }
+  const f = foldVnCityLabel(raw);
+  if (!f) return VN_PROVINCE_WARDS[0];
+  const exact = VN_PROVINCE_WARDS.find((p) => foldVnCityLabel(p.name) === f);
+  if (exact) return exact;
+  const partial = VN_PROVINCE_WARDS.find(
+    (p) => foldVnCityLabel(p.name).includes(f) || f.includes(foldVnCityLabel(p.name)),
+  );
+  return partial ?? VN_PROVINCE_WARDS[0];
+}
 
 export default function WorkerServiceAreaScreen() {
   const insets = useSafeAreaInsets();
+  const { t } = useLocale();
   const { user } = useUser();
 
-  const initialCityId = useMemo(() => {
-    const c = (user?.workingCity ?? user?.selectedCity ?? "Hà Nội").trim();
-    return cities.find((x) => x.name.toLowerCase() === c.toLowerCase())?.id ?? cities[0].id;
-  }, [user?.workingCity, user?.selectedCity]);
+  const initialProvince = useMemo(
+    () => resolveProvinceFromProfile(user?.workingCity ?? user?.selectedCity ?? "Hà Nội"),
+    [user?.workingCity, user?.selectedCity],
+  );
 
-  const [activeCityId, setActiveCityId] = useState(initialCityId);
-  const [selectedDistricts, setSelectedDistricts] = useState<Record<string, Set<string>>>(() => {
-    const init: Record<string, Set<string>> = {};
-    init[initialCityId] = new Set(
-      cities.find((c) => c.id === initialCityId)?.districts.slice(0, 4) ?? [],
-    );
-    return init;
-  });
-  const [radiusKm, setRadiusKm] = useState(10);
-  const [acceptOutsideCity, setAcceptOutsideCity] = useState(false);
-  const [autoExpand, setAutoExpand] = useState(true);
+  const [activeProvinceCode, setActiveProvinceCode] = useState(initialProvince.code);
+  const [selectedWardsByProvince, setSelectedWardsByProvince] = useState<Record<string, Set<string>>>(
+    () => ({ [initialProvince.code]: new Set(initialProvince.wards) }),
+  );
+  const [provinceModal, setProvinceModal] = useState(false);
+  const [wardModal, setWardModal] = useState(false);
+  const [autoExpand, setAutoExpand] = useState(false);
 
-  const activeCity = cities.find((c) => c.id === activeCityId)!;
-  const activeSet = selectedDistricts[activeCityId] ?? new Set<string>();
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const saved = await loadWorkerServiceAreaPrefs();
+      if (cancelled) return;
+      if (saved) {
+        setActiveProvinceCode(saved.provinceCode);
+        const nextWards: Record<string, Set<string>> = {};
+        for (const [code, arr] of Object.entries(saved.wardsByProvince ?? {})) {
+          nextWards[code] = new Set(Array.isArray(arr) ? arr : []);
+        }
+        setSelectedWardsByProvince(nextWards);
+        setAutoExpand(saved.autoExpand === true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const toggleDistrict = (d: string) => {
-    setSelectedDistricts((prev) => {
-      const next = { ...prev };
-      const set = new Set(prev[activeCityId] ?? []);
-      if (set.has(d)) set.delete(d);
-      else set.add(d);
-      next[activeCityId] = set;
-      return next;
-    });
-  };
+  const activeProvince = useMemo(
+    () => VN_PROVINCE_WARDS.find((p) => p.code === activeProvinceCode) ?? VN_PROVINCE_WARDS[0],
+    [activeProvinceCode],
+  );
+
+  const activeWardSet = selectedWardsByProvince[activeProvinceCode] ?? new Set<string>();
+
+  const provinceNames = useMemo(() => VN_PROVINCE_WARDS.map((p) => p.name), []);
 
   const totalSelected = useMemo(
     () =>
-      Object.values(selectedDistricts).reduce((sum, s) => sum + (s?.size ?? 0), 0),
-    [selectedDistricts],
+      Object.values(selectedWardsByProvince).reduce((sum, s) => sum + (s?.size ?? 0), 0),
+    [selectedWardsByProvince],
   );
 
-  const onSave = () => {
+  const wardTriggerLabel =
+    activeWardSet.size === 0
+      ? t("worker.serviceArea.wardPickerPlaceholder")
+      : t("worker.serviceArea.wardPickerSummary", { count: activeWardSet.size });
+
+  const onSave = async () => {
     if (totalSelected === 0) {
-      Alert.alert("Khu vực", "Hãy chọn ít nhất 1 khu vực để nhận việc.");
+      Alert.alert(t("worker.serviceArea.title"), t("worker.serviceArea.alertMinArea"));
       return;
     }
-    Alert.alert(
-      "Đã lưu",
-      `Bạn nhận việc tại ${totalSelected} khu vực, bán kính ${radiusKm}km.`,
-    );
+    const payload: WorkerServiceAreaPersisted = {
+      version: 1,
+      provinceCode: activeProvince.code,
+      provinceName: activeProvince.name,
+      wardsByProvince: Object.fromEntries(
+        Object.entries(selectedWardsByProvince).map(([code, set]) => [code, Array.from(set ?? [])]),
+      ),
+      autoExpand,
+    };
+    try {
+      await saveWorkerServiceAreaPrefs(payload);
+      const uid = user?.authUid?.trim();
+      if (uid && isSupabaseConfigured) {
+        void syncPartnerCastingAreaPrefs(uid, payload).catch(() => {});
+      }
+      Alert.alert(t("worker.common.success"), t("worker.serviceArea.alertSaved", { count: totalSelected }));
+    } catch {
+      Alert.alert(t("worker.common.error"), t("worker.serviceArea.saveError"));
+    }
   };
 
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Khu vực làm việc"
-        subtitle="Chọn các quận/huyện và bán kính bạn có thể di chuyển."
-        rightLabel="Lưu"
+        title={t("worker.serviceArea.title")}
+        subtitle={t("worker.serviceArea.subtitle")}
+        rightLabel={t("worker.common.save")}
         onRightPress={onSave}
       />
 
@@ -138,103 +147,92 @@ export default function WorkerServiceAreaScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={[styles.summary, workerShadowSoft]}>
-          <MaterialCommunityIcons name="map-marker-radius-outline" size={22} color={C.primary} />
+          <MaterialCommunityIcons name="map-marker-outline" size={22} color={C.primary} />
           <View style={{ flex: 1 }}>
             <Text style={styles.summaryText}>
-              Đang nhận việc tại {totalSelected} khu vực
+              {t("worker.serviceArea.summaryText", { count: totalSelected })}
             </Text>
-            <Text style={styles.summarySub}>
-              Bán kính tự động {radiusKm}km tính từ vị trí của bạn.
-            </Text>
+            <Text style={styles.summarySub}>{t("worker.serviceArea.summarySub")}</Text>
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>Tỉnh / Thành phố</Text>
-        <View style={styles.cityRow}>
-          {cities.map((c) => {
-            const active = c.id === activeCityId;
-            return (
-              <Pressable
-                key={c.id}
-                style={[styles.cityBtn, active && styles.cityBtnActive]}
-                onPress={() => setActiveCityId(c.id)}
-              >
-                <Text style={[styles.cityText, active && styles.cityTextActive]}>{c.name}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <Text style={styles.sectionTitle}>{t("worker.serviceArea.sectionCity")}</Text>
+        <Pressable style={styles.dropdown} onPress={() => setProvinceModal(true)}>
+          <Text style={styles.dropdownText} numberOfLines={2}>
+            {activeProvince.name}
+          </Text>
+          <Ionicons name="chevron-down" size={20} color={C.textMuted} />
+        </Pressable>
 
-        <Text style={styles.sectionTitle}>Quận / Huyện tại {activeCity.name}</Text>
-        <View style={styles.districtGrid}>
-          {activeCity.districts.map((d) => {
-            const active = activeSet.has(d);
-            return (
-              <Pressable
-                key={d}
-                style={[styles.distChip, active && styles.distChipActive]}
-                onPress={() => toggleDistrict(d)}
-              >
-                <Ionicons
-                  name={active ? "checkmark-circle" : "ellipse-outline"}
-                  size={14}
-                  color={active ? "#FFFFFF" : C.textSubtle}
-                />
-                <Text style={[styles.distText, active && styles.distTextActive]}>{d}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <Text style={styles.sectionTitle}>
+          {t("worker.serviceArea.sectionDistrict", { city: activeProvince.name })}
+        </Text>
+        <Pressable style={styles.dropdown} onPress={() => setWardModal(true)}>
+          <Text
+            style={[styles.dropdownText, activeWardSet.size === 0 && styles.dropdownPlaceholder]}
+            numberOfLines={2}
+          >
+            {wardTriggerLabel}
+          </Text>
+          <Ionicons name="chevron-down" size={20} color={C.textMuted} />
+        </Pressable>
 
-        <Text style={styles.sectionTitle}>Bán kính di chuyển</Text>
-        <View style={styles.radiusRow}>
-          {radiusOptions.map((r) => {
-            const active = r === radiusKm;
-            return (
-              <Pressable
-                key={r}
-                style={[styles.radiusBtn, active && styles.radiusBtnActive]}
-                onPress={() => setRadiusKm(r)}
-              >
-                <Text style={[styles.radiusText, active && styles.radiusTextActive]}>
-                  {r} km
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <View style={[styles.toggleCard, workerShadowSoft]}>
-          <View style={styles.toggleRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.toggleTitle}>Cho phép việc ngoài thành phố</Text>
-              <Text style={styles.toggleSub}>
-                Nhận việc từ các tỉnh lân cận trong bán kính 30km.
-              </Text>
-            </View>
-            <Switch
-              value={acceptOutsideCity}
-              onValueChange={setAcceptOutsideCity}
-              trackColor={{ true: C.primarySoft, false: "#E2E8F0" }}
-              thumbColor={acceptOutsideCity ? C.primary : "#FFFFFF"}
-            />
+        <View style={[styles.autoExpandRow, workerShadowSoft]}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={styles.autoExpandLabel}>{t("worker.serviceArea.autoExpandLabel")}</Text>
+            <Text style={styles.autoExpandHint}>{t("worker.serviceArea.autoExpandHint")}</Text>
           </View>
-          <View style={styles.toggleRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.toggleTitle}>Tự động mở rộng khi vắng việc</Text>
-              <Text style={styles.toggleSub}>
-                Sau 30 phút không có việc, tự tăng thêm 5km.
-              </Text>
-            </View>
-            <Switch
-              value={autoExpand}
-              onValueChange={setAutoExpand}
-              trackColor={{ true: C.primarySoft, false: "#E2E8F0" }}
-              thumbColor={autoExpand ? C.primary : "#FFFFFF"}
-            />
-          </View>
+          <Switch
+            value={autoExpand}
+            onValueChange={setAutoExpand}
+            trackColor={{ false: C.border, true: C.primarySoft }}
+            thumbColor={autoExpand ? C.primary : "#f4f3f4"}
+          />
         </View>
+
       </ScrollView>
+
+      <SearchableSelectModal
+        visible={provinceModal}
+        onClose={() => setProvinceModal(false)}
+        title={t("worker.serviceArea.provincePickerTitle")}
+        searchPlaceholder={t("worker.serviceArea.searchProvince")}
+        emptyText={t("worker.serviceArea.emptySearch")}
+        options={provinceNames}
+        mode="single"
+        selectedSingle={activeProvince.name}
+        onSelectSingle={(name) => {
+          const p = VN_PROVINCE_WARDS.find((x) => x.name === name);
+          if (!p) return;
+          setActiveProvinceCode(p.code);
+          setSelectedWardsByProvince((prev) => {
+            const existing = prev[p.code];
+            if (existing && existing.size > 0) return prev;
+            return { ...prev, [p.code]: new Set(p.wards) };
+          });
+        }}
+        cancelLabel={t("worker.common.cancel")}
+      />
+
+      <SearchableSelectModal
+        visible={wardModal}
+        onClose={() => setWardModal(false)}
+        title={t("worker.serviceArea.wardPickerTitle", { city: activeProvince.name })}
+        searchPlaceholder={t("worker.serviceArea.searchWard")}
+        emptyText={t("worker.serviceArea.emptySearch")}
+        options={activeProvince.wards}
+        mode="multiple"
+        selectedMulti={activeWardSet}
+        onConfirmMulti={(next) => {
+          setSelectedWardsByProvince((prev) => ({ ...prev, [activeProvinceCode]: next }));
+        }}
+        multiToggleAllLabels={{
+          selectAll: t("worker.serviceArea.wardSelectAll"),
+          deselectAll: t("worker.serviceArea.wardDeselectAll"),
+        }}
+        confirmLabel={t("worker.serviceArea.selectDone")}
+        cancelLabel={t("worker.common.cancel")}
+      />
     </View>
   );
 }
@@ -260,56 +258,32 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     marginTop: 6,
   },
-  cityRow: { flexDirection: "row", gap: 8 },
-  cityBtn: {
-    flex: 1,
-    paddingVertical: 10,
+  dropdown: {
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     backgroundColor: C.surface,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: C.border,
   },
-  cityBtnActive: { backgroundColor: C.primary, borderColor: C.primary },
-  cityText: { color: C.textMuted, fontSize: 12, fontWeight: "800" },
-  cityTextActive: { color: "#FFFFFF" },
-
-  districtGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  distChip: {
+  dropdownText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+  dropdownPlaceholder: { color: C.textMuted, fontWeight: "600" },
+  autoExpandRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    justifyContent: "space-between",
     backgroundColor: C.surface,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: C.border,
-  },
-  distChipActive: { backgroundColor: C.primary, borderColor: C.primary },
-  distText: { color: C.text, fontSize: 12, fontWeight: "700" },
-  distTextActive: { color: "#FFFFFF" },
-
-  radiusRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  radiusBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: C.surface,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: C.border,
-  },
-  radiusBtnActive: { backgroundColor: C.primary, borderColor: C.primary },
-  radiusText: { color: C.textMuted, fontSize: 12, fontWeight: "800" },
-  radiusTextActive: { color: "#FFFFFF" },
-
-  toggleCard: {
-    backgroundColor: C.surface,
-    borderRadius: workerRadius.lg,
+    borderRadius: 14,
     padding: 14,
-    gap: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.border,
+    marginTop: 4,
   },
-  toggleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  toggleTitle: { color: C.text, fontSize: 13, fontWeight: "800" },
-  toggleSub: { color: C.textMuted, fontSize: 11, fontWeight: "500", marginTop: 2 },
+  autoExpandLabel: { color: C.text, fontSize: 14, fontWeight: "800" },
+  autoExpandHint: { color: C.textMuted, fontSize: 11, fontWeight: "500", marginTop: 4, lineHeight: 15 },
 });

@@ -4,6 +4,7 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../../contexts/LocaleContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
 import { useUser } from "../../contexts/UserContext";
 import {
@@ -179,16 +180,29 @@ const dataByPeriod: Record<Period, LeaderRow[]> = {
   ],
 };
 
-const periodMeta: Record<Period, { label: string; sub: string }> = {
-  week: { label: "Tuần này", sub: "07 ngày gần nhất" },
-  month: { label: "Tháng này", sub: "30 ngày gần nhất" },
-  all: { label: "All-time", sub: "Toàn thời gian" },
-};
-
 export default function WorkerLeaderboardScreen() {
   const insets = useSafeAreaInsets();
+  const { t, locale } = useLocale();
   const { user } = useUser();
   const [period, setPeriod] = useState<Period>("week");
+
+  const periodMeta: Record<Period, { label: string; sub: string }> = useMemo(
+    () => ({
+      week: {
+        label: t("worker.leaderboard.periodWeek"),
+        sub: locale === "en" ? "Last 7 days" : "07 ngày gần nhất",
+      },
+      month: {
+        label: t("worker.leaderboard.periodMonth"),
+        sub: locale === "en" ? "Last 30 days" : "30 ngày gần nhất",
+      },
+      all: {
+        label: t("worker.leaderboard.periodAll"),
+        sub: locale === "en" ? "All time" : "Toàn thời gian",
+      },
+    }),
+    [t, locale],
+  );
 
   const list = dataByPeriod[period];
   const top3 = list.slice(0, 3);
@@ -207,8 +221,8 @@ export default function WorkerLeaderboardScreen() {
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Bảng xếp hạng"
-        subtitle="Cạnh tranh để vào top — nhận thưởng & phù hiệu hạng cao."
+        title={t("worker.leaderboard.title")}
+        subtitle={t("worker.leaderboard.subtitle")}
       />
 
       <ScrollView
@@ -263,7 +277,9 @@ export default function WorkerLeaderboardScreen() {
                   style={[styles.podiumPlatform, { height: heights[idx] }]}
                 >
                   <Text style={styles.podiumIncome}>{formatVnd(row.income)}</Text>
-                  <Text style={styles.podiumJobs}>{row.jobs} đơn</Text>
+                  <Text style={styles.podiumJobs}>
+                    {t("worker.leaderboard.jobsUnit", { count: row.jobs })}
+                  </Text>
                 </LinearGradient>
               </View>
             );
@@ -276,16 +292,22 @@ export default function WorkerLeaderboardScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.myName}>
-              {user?.displayName?.trim() || "Bạn"} · Hạng hiện tại
+              {user?.displayName?.trim() || t("worker.leaderboard.you")} · {t("worker.leaderboard.myRank")}
             </Text>
             <Text style={styles.mySub}>
-              {myRank.jobs} đơn · {myRank.rating}★ · Thu nhập {formatVnd(myRank.income)}
+              {t("worker.leaderboard.myRankStats", {
+                jobs: myRank.jobs,
+                rating: myRank.rating,
+                income: formatVnd(myRank.income),
+              })}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={C.textSubtle} />
         </View>
 
-        <Text style={styles.sectionTitle}>Top 4 - 10 {periodMeta[period].sub.toLowerCase()}</Text>
+        <Text style={styles.sectionTitle}>
+          Top 4 - 10 {periodMeta[period].sub.toLowerCase()}
+        </Text>
 
         <View style={[styles.list, workerShadowSoft]}>
           {rest.map((row, idx) => (
@@ -307,7 +329,9 @@ export default function WorkerLeaderboardScreen() {
               </View>
               <View style={{ alignItems: "flex-end" }}>
                 <Text style={styles.listIncome}>{formatVnd(row.income)}</Text>
-                <Text style={styles.listJobs}>{row.jobs} đơn</Text>
+                <Text style={styles.listJobs}>
+                  {t("worker.leaderboard.jobsUnit", { count: row.jobs })}
+                </Text>
               </View>
             </View>
           ))}
@@ -316,9 +340,11 @@ export default function WorkerLeaderboardScreen() {
         <View style={[styles.rewardCard, workerShadowSoft]}>
           <MaterialCommunityIcons name="trophy" size={26} color="#7C3AED" />
           <View style={{ flex: 1 }}>
-            <Text style={styles.rewardTitle}>Top 100 nhận thưởng tuần</Text>
+            <Text style={styles.rewardTitle}>{t("worker.leaderboard.rewardTitle")}</Text>
             <Text style={styles.rewardSub}>
-              Top 1 nhận 2.000.000đ, Top 2-10 nhận 500.000đ, Top 11-100 nhận 100.000đ.
+              {locale === "en"
+                ? "Top 1: 2,000,000 VND · Top 2–10: 500,000 VND · Top 11–100: 100,000 VND."
+                : "Top 1 nhận 2.000.000đ, Top 2-10 nhận 500.000đ, Top 11-100 nhận 100.000đ."}
             </Text>
           </View>
         </View>

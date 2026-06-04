@@ -3,7 +3,9 @@ import * as Location from "expo-location";
 import { requestCastNowForegroundLocation } from "./castnowLocationPermission";
 import type { AddressItem } from "../types/bookingAddress";
 
-function formatReverseGeocode(place: Location.LocationGeocodedAddress): string {
+const CURRENT_FIX_TIMEOUT_MS = 22_000;
+
+export function formatReverseGeocode(place: Location.LocationGeocodedAddress): string {
   const parts = [
     place.name,
     place.street,
@@ -19,6 +21,50 @@ function formatReverseGeocode(place: Location.LocationGeocodedAddress): string {
   return unique.join(", ");
 }
 
+/** Một dòng địa chỉ từ tọa độ (cho gợi ý khi kéo bản đồ). */
+export async function reverseGeocodeToSingleLine(
+  latitude: number,
+  longitude: number,
+): Promise<string | null> {
+  try {
+    const places = await Location.reverseGeocodeAsync({ latitude, longitude });
+    if (!places[0]) return null;
+    const formatted = formatReverseGeocode(places[0]);
+    return formatted.length >= 6 ? formatted : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveCoords(): Promise<{ latitude: number; longitude: number } | null> {
+  const lastKnown = await Location.getLastKnownPositionAsync({
+    maxAge: 15 * 60 * 1000,
+    requiredAccuracy: 2000,
+  });
+
+  const currentPromise = Location.getCurrentPositionAsync({
+    accuracy: Location.Accuracy.High,
+    mayShowUserSettingsDialog: true,
+  });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error("location_timeout")), CURRENT_FIX_TIMEOUT_MS);
+  });
+
+  try {
+    const position = await Promise.race([currentPromise, timeoutPromise]);
+    if (timeoutId) clearTimeout(timeoutId);
+    return { latitude: position.coords.latitude, longitude: position.coords.longitude };
+  } catch {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (lastKnown?.coords) {
+      return { latitude: lastKnown.coords.latitude, longitude: lastKnown.coords.longitude };
+    }
+    return null;
+  }
+}
+
 /** Lấy địa chỉ từ GPS khi user cho phép — trả về null nếu từ chối / lỗi. */
 export async function tryCurrentLocationAddress(options?: {
   contactName?: string;
@@ -28,15 +74,14 @@ export async function tryCurrentLocationAddress(options?: {
     const granted = await requestCastNowForegroundLocation();
     if (!granted) return null;
 
-    const position = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.Balanced,
-    });
+    const coords = await resolveCoords();
+    if (!coords) return null;
 
-    let detail = `${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`;
+    let detail = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
     try {
       const places = await Location.reverseGeocodeAsync({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
       });
       if (places[0]) {
         const formatted = formatReverseGeocode(places[0]);
@@ -50,9 +95,9 @@ export async function tryCurrentLocationAddress(options?: {
       id: `geo-${Date.now()}`,
       label: "Vị trí hiện tại",
       detail,
-      lat: position.coords.latitude,
-      lng: position.coords.longitude,
-      isDefault: true,
+      lat: coords.latitude,
+      lng: coords.longitude,
+      isDefault: false,
       contactName: options?.contactName?.trim() || undefined,
       phone: options?.phone?.trim() || undefined,
       fromCurrentLocation: true,

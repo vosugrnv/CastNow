@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
 import { formatErrorMessage } from "../lib/formatErrorMessage";
 import {
@@ -41,6 +42,7 @@ const C = {
 type TabKey = "pending" | "" | "approved" | "rejected";
 
 export default function PartnerApplicationsAdminScreen() {
+  const { t } = useLocale();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const { user, refreshUser } = useUser();
   const adminId = user?.authUid ?? "";
@@ -62,7 +64,7 @@ export default function PartnerApplicationsAdminScreen() {
       const list = await listPartnerApplicationsForAdmin(adminId, tab);
       setRows(list);
     } catch (e) {
-      Alert.alert("Không tải được", formatErrorMessage(e));
+      Alert.alert(t("common.error"), formatErrorMessage(e));
       setRows([]);
     } finally {
       setLoading(false);
@@ -76,10 +78,10 @@ export default function PartnerApplicationsAdminScreen() {
   );
 
   const onApprove = (item: PartnerApplicationAdminRow) => {
-    Alert.alert("Duyệt Partner", `Duyệt hồ sơ của ${item.fullName}? Họ sẽ có quyền CastNow Partner.`, [
-      { text: "Huỷ", style: "cancel" },
+    Alert.alert(t("admin.approveTitle"), t("admin.approveMsg", { name: item.fullName }), [
+      { text: t("common.cancel"), style: "cancel" },
       {
-        text: "Duyệt",
+        text: t("admin.approve"),
         onPress: async () => {
           setBusyId(item.id);
           try {
@@ -90,9 +92,9 @@ export default function PartnerApplicationsAdminScreen() {
             });
             await refreshUser();
             await load();
-            Alert.alert("Đã duyệt", "Người dùng đã được chuyển role worker.");
+            Alert.alert(t("partner.register.successTitle"), t("partner.register.successMsg"));
           } catch (e) {
-            Alert.alert("Lỗi", formatErrorMessage(e));
+            Alert.alert(t("common.error"), formatErrorMessage(e));
           } finally {
             setBusyId(null);
           }
@@ -114,9 +116,9 @@ export default function PartnerApplicationsAdminScreen() {
       setRejectModal(null);
       setRejectNote("");
       await load();
-      Alert.alert("Đã từ chối", "Đơn đã được cập nhật.");
+      Alert.alert(t("admin.reject"), t("admin.rejectDone"));
     } catch (e) {
-      Alert.alert("Lỗi", formatErrorMessage(e));
+      Alert.alert(t("common.error"), formatErrorMessage(e));
     } finally {
       setBusyId(null);
     }
@@ -129,13 +131,13 @@ export default function PartnerApplicationsAdminScreen() {
           <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.backBtn}>
             <Ionicons name="chevron-back" size={26} color={C.text} />
           </Pressable>
-          <Text style={styles.topTitle}>Đơn đăng ký Partner</Text>
+          <Text style={styles.topTitle}>{t("admin.partnerApplicationsTitle")}</Text>
           <View style={styles.backBtn} />
         </View>
         <View style={styles.emptyWrap}>
           <MaterialCommunityIcons name="shield-off-outline" size={56} color={C.muted} />
-          <Text style={styles.emptyTitle}>Không có quyền</Text>
-          <Text style={styles.emptySub}>Chỉ tài khoản quản trị viên mới xem được màn này.</Text>
+          <Text style={styles.emptyTitle}>{t("admin.noAccessTitle")}</Text>
+          <Text style={styles.emptySub}>{t("admin.noAccessSub")}</Text>
         </View>
       </SafeAreaView>
     );
@@ -147,25 +149,25 @@ export default function PartnerApplicationsAdminScreen() {
         <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={26} color={C.text} />
         </Pressable>
-        <Text style={styles.topTitle}>Duyệt đăng ký Partner</Text>
+        <Text style={styles.topTitle}>{t("admin.partnerApplicationsTitle")}</Text>
         <View style={styles.backBtn} />
       </View>
 
       <View style={styles.tabs}>
         {(
           [
-            { key: "pending" as const, label: "Chờ duyệt" },
-            { key: "" as const, label: "Tất cả" },
-            { key: "approved" as const, label: "Đã duyệt" },
-            { key: "rejected" as const, label: "Từ chối" },
+            { key: "pending" as const, label: t("admin.tabPending") },
+            { key: "" as const, label: t("admin.tabAll") },
+            { key: "approved" as const, label: t("admin.tabApproved") },
+            { key: "rejected" as const, label: t("admin.tabRejected") },
           ] as const
-        ).map((t) => (
+        ).map((tabItem) => (
           <Pressable
-            key={t.key || "all"}
-            onPress={() => setTab(t.key)}
-            style={[styles.tab, tab === t.key && styles.tabOn]}
+            key={tabItem.key || "all"}
+            onPress={() => setTab(tabItem.key)}
+            style={[styles.tab, tab === tabItem.key && styles.tabOn]}
           >
-            <Text style={[styles.tabTxt, tab === t.key && styles.tabTxtOn]}>{t.label}</Text>
+            <Text style={[styles.tabTxt, tab === tabItem.key && styles.tabTxtOn]}>{tabItem.label}</Text>
           </Pressable>
         ))}
       </View>
@@ -179,7 +181,7 @@ export default function PartnerApplicationsAdminScreen() {
           data={rows}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listPad}
-          ListEmptyComponent={<Text style={styles.emptyList}>Không có đơn trong mục này.</Text>}
+          ListEmptyComponent={<Text style={styles.emptyList}>{t("admin.emptyList")}</Text>}
           renderItem={({ item }) => (
             <View style={styles.card}>
               <View style={styles.cardHead}>
@@ -189,21 +191,18 @@ export default function PartnerApplicationsAdminScreen() {
                   Gửi: {new Date(item.submittedAt).toLocaleString("vi-VN")} · {item.status}
                 </Text>
               </View>
-              <Text style={styles.line}>CCCD: {item.citizenId}</Text>
               <Text style={styles.line}>
                 Sinh: {item.birthDay}/{item.birthMonth}/{item.birthYear}
               </Text>
               <Text style={styles.line}>
                 Vai trò:{" "}
-                {item.registrationKind === "photographer" ? "Nhiếp ảnh gia" : "Mẫu ảnh"} · Nghiệp vụ: {item.expertiseTitle}{" "}
+                {item.registrationKind === "photographer" ? t("admin.rolePhotographer") : t("admin.roleModel")} · {t("admin.expertise")}{" "}
+                {item.expertiseTitle}{" "}
                 · KN {item.experienceYears}n {item.experienceMonths}th
               </Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.thumbRow}>
                 <Pressable onPress={() => Linking.openURL(item.portraitUrl)}>
                   <Image source={{ uri: item.portraitUrl }} style={styles.thumb} />
-                </Pressable>
-                <Pressable onPress={() => Linking.openURL(item.idCardUrl)}>
-                  <Image source={{ uri: item.idCardUrl }} style={styles.thumb} />
                 </Pressable>
               </ScrollView>
               {item.rejectionReason ? (
@@ -219,7 +218,7 @@ export default function PartnerApplicationsAdminScreen() {
                     {busyId === item.id ? (
                       <ActivityIndicator color="#FFF" />
                     ) : (
-                      <Text style={styles.btnOkTxt}>Duyệt</Text>
+                      <Text style={styles.btnOkTxt}>{t("admin.approve")}</Text>
                     )}
                   </Pressable>
                   <Pressable
@@ -227,7 +226,7 @@ export default function PartnerApplicationsAdminScreen() {
                     disabled={busyId === item.id}
                     onPress={() => setRejectModal({ id: item.id, label: item.fullName })}
                   >
-                    <Text style={styles.btnBadTxt}>Từ chối</Text>
+                    <Text style={styles.btnBadTxt}>{t("admin.reject")}</Text>
                   </Pressable>
                 </View>
               ) : null}
@@ -243,7 +242,7 @@ export default function PartnerApplicationsAdminScreen() {
             <TextInput
               value={rejectNote}
               onChangeText={setRejectNote}
-              placeholder="Lý do (tuỳ chọn)"
+              placeholder={t("admin.rejectPlaceholder")}
               placeholderTextColor={C.muted}
               style={styles.modalInput}
               multiline

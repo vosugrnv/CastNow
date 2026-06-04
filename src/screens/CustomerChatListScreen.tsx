@@ -1,86 +1,134 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useMemo } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import React, { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, type RouteProp } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  countWorkerMessagesUnreadForCustomerWorker,
+  customerThreadKeyFromJob,
+  jobBelongsToCustomer,
+  partnerChatReadKey,
+} from "../lib/marketplacePairChat";
+import { useAppMode } from "../contexts/AppModeContext";
+import { useCustomerChatRead } from "../contexts/CustomerChatReadContext";
+import { useLocale } from "../contexts/LocaleContext";
 import { useMarketplace } from "../contexts/MarketplaceContext";
 import { useUser } from "../contexts/UserContext";
-import { castnowCustomer as C } from "../theme/customerTheme";
+import { useWorkerChatRead } from "../contexts/WorkerChatReadContext";
+import { formatWorkerChatRelativeShort, useWorkerChatRows, type WorkerChatRow } from "../hooks/useWorkerChatRows";
+import { WorkerChatInboxRows } from "../components/worker/WorkerChatInboxRows";
+import type { HomeStackParamList } from "../navigation/homeStackTypes";
+import { workerColors as W } from "../theme/workerTheme";
+
+/** Không trùng `pairKey` casting (id:… / job key). Dùng để mở `ChatRoom` với `workerId`. */
+const CUST_ROOM_PREFIX = "__cust_wid__:";
 
 type Props = {
+  route: RouteProp<HomeStackParamList, "ChatList">;
+  navigation: NativeStackNavigationProp<HomeStackParamList, "ChatList">;
   onBack: () => void;
-  onOpenRoom: (params: { jobId: string; workerId: string }) => void;
+  onOpenRoom: (params: { workerId?: string; pairKey?: string }) => void;
 };
 
 type ConversationItem = {
-  jobId: string;
   workerId: string;
   workerName: string;
-  serviceTitle: string;
   lastText: string;
   lastSenderRole: "customer" | "worker" | null;
   lastAt: number;
   unread: number;
 };
 
-function getInitials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function formatRelative(at: number): string {
-  if (!at) return "";
-  const diff = Date.now() - at;
-  if (diff < 60_000) return "Vừa xong";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} phút`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} giờ`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} ngày`;
-  const d = new Date(at);
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-export default function CustomerChatListScreen({ onBack, onOpenRoom }: Props) {
+export default function CustomerChatListScreen({ route, navigation, onBack, onOpenRoom }: Props) {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
+  const { mode } = useAppMode();
   const { user } = useUser();
-  const { jobs, bids, messages } = useMarketplace();
+  const { jobs, bids, messages, refreshMarketplaceRemote } = useMarketplace();
+  const { readAtIsoByKey, readMapReady } = useCustomerChatRead();
+  const { readAtIsoByPairKey, readMapReady: workerReadReady } = useWorkerChatRead();
+
+  const pullAtRef = useRef(0);
+  useFocusEffect(
+    useCallback(() => {
+      const now = Date.now();
+      if (now - pullAtRef.current >= 2000) {
+        pullAtRef.current = now;
+        void refreshMarketplaceRemote();
+      }
+    }, [refreshMarketplaceRemote]),
+  );
 
   const customerId = user?.authUid ?? "";
+  const workerUid = user?.authUid?.trim() ?? "";
+  const customerDisplayName = user?.displayName?.trim();
+  const customerPhone = user?.phoneNumber?.trim();
+
+  const workerRows = useWorkerChatRows(
+    jobs,
+    bids,
+    messages,
+    workerUid,
+    readAtIsoByPairKey,
+    workerReadReady,
+    t,
+  );
+  const formatWorkerRel = useCallback((at: number) => formatWorkerChatRelativeShort(at, t), [t]);
+
+  useLayoutEffect(() => {
+    if (mode !== "worker") return;
+    const openPk = route.params?.openPairKey?.trim();
+    const jobId = route.params?.jobId?.trim();
+    const custId = route.params?.customerId?.trim();
+    let pk = openPk ?? "";
+    if (!pk && jobId) {
+      const job = jobs.find((j) => j.id === jobId);
+      if (job) pk = customerThreadKeyFromJob(job);
+    }
+    if (!pk && custId) pk = `id:${custId}`;
+    if (!pk) return;
+    onOpenRoom({ pairKey: pk });
+    navigation.setParams({ openPairKey: undefined, jobId: undefined, customerId: undefined });
+  }, [
+    mode,
+    route.params?.openPairKey,
+    route.params?.jobId,
+    route.params?.customerId,
+    jobs,
+    navigation,
+    onOpenRoom,
+  ]);
 
   const conversations = useMemo<ConversationItem[]>(() => {
     if (!customerId) return [];
 
-    // Việc của khách hiện tại
     const myJobIds = new Set(
-      jobs.filter((job) => job.customerId === customerId).map((job) => job.id),
+      jobs
+        .filter((job) => jobBelongsToCustomer(job, customerId, customerDisplayName, customerPhone))
+        .map((job) => job.id),
     );
     if (myJobIds.size === 0) return [];
 
-    // Map (jobId|workerId) -> conversation
     const map = new Map<string, ConversationItem>();
 
-    // 1. Từ bids: mỗi bid của worker với job của tôi → 1 conversation tiềm năng
-    for (const bid of bids) {
+    const bidsNewestFirst = [...bids].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+    for (const bid of bidsNewestFirst) {
       if (!myJobIds.has(bid.jobId)) continue;
-      const key = `${bid.jobId}|${bid.workerId}`;
       const job = jobs.find((j) => j.id === bid.jobId);
-      if (!map.has(key)) {
-        map.set(key, {
-          jobId: bid.jobId,
-          workerId: bid.workerId,
-          workerName: bid.workerName || "Đối tác",
-          serviceTitle: job?.serviceTitle ?? "Tin việc",
+      if (!job || !jobBelongsToCustomer(job, customerId, customerDisplayName, customerPhone)) continue;
+      const wid = bid.workerId;
+      if (!map.has(wid)) {
+        map.set(wid, {
+          workerId: wid,
+          workerName: bid.workerName || t("chat.partnerFallback"),
           lastText: bid.introMessage?.trim()
             ? `${bid.workerName}: ${bid.introMessage.trim()}`
-            : "Đã chào giá cho công việc",
+            : t("chat.bidPreview"),
           lastSenderRole: "worker",
           lastAt: new Date(bid.createdAt).getTime() || 0,
           unread: 0,
@@ -88,51 +136,117 @@ export default function CustomerChatListScreen({ onBack, onOpenRoom }: Props) {
       }
     }
 
-    // 2. Từ messages: cập nhật last message + unread (khách chưa đọc tin từ worker)
     for (const msg of messages) {
       if (!myJobIds.has(msg.jobId)) continue;
-      const key = `${msg.jobId}|${msg.workerId}`;
-      const job = jobs.find((j) => j.id === msg.jobId);
+      const wid = msg.workerId;
+      const msgJob = jobs.find((j) => j.id === msg.jobId);
+      if (!msgJob || !jobBelongsToCustomer(msgJob, customerId, customerDisplayName, customerPhone)) continue;
       const at = new Date(msg.createdAt).getTime() || 0;
-      const existing = map.get(key);
+      const existing = map.get(wid);
       if (!existing) {
-        map.set(key, {
-          jobId: msg.jobId,
-          workerId: msg.workerId,
+        map.set(wid, {
+          workerId: wid,
           workerName:
             msg.senderRole === "worker"
-              ? msg.senderName || "Đối tác"
-              : bids.find((b) => b.jobId === msg.jobId && b.workerId === msg.workerId)?.workerName ?? "Đối tác",
-          serviceTitle: job?.serviceTitle ?? "Tin việc",
+              ? msg.senderName || t("chat.partnerFallback")
+              : bids.find((b) => b.jobId === msg.jobId && b.workerId === wid)?.workerName ??
+                  t("chat.partnerFallback"),
           lastText: msg.text,
           lastSenderRole: msg.senderRole,
           lastAt: at,
-          unread: msg.senderRole === "worker" ? 1 : 0,
+          unread: 0,
         });
       } else {
         if (at >= existing.lastAt) {
           existing.lastText =
-            msg.senderRole === "customer" ? `Bạn: ${msg.text}` : msg.text;
+            msg.senderRole === "customer" ? t("chat.youPrefix", { text: msg.text }) : msg.text;
           existing.lastSenderRole = msg.senderRole;
           existing.lastAt = at;
         }
-        // TODO(unread): khi có cờ read trong DB sẽ thay bằng count thật.
-        if (msg.senderRole === "worker") existing.unread += 1;
       }
     }
 
-    return Array.from(map.values()).sort((a, b) => b.lastAt - a.lastAt);
-  }, [bids, customerId, jobs, messages]);
+    return Array.from(map.values())
+      .map((item) => ({
+        ...item,
+        unread: readMapReady
+          ? countWorkerMessagesUnreadForCustomerWorker(
+              messages,
+              jobs,
+              bids,
+              customerId,
+              customerDisplayName,
+              item.workerId,
+              readAtIsoByKey[partnerChatReadKey(customerId, item.workerId)],
+              customerPhone,
+            )
+          : 0,
+      }))
+      .sort((a, b) => b.lastAt - a.lastAt);
+  }, [bids, customerId, customerDisplayName, customerPhone, jobs, messages, readAtIsoByKey, readMapReady, t]);
+
+  const customerRowsAsWorkerShape = useMemo<WorkerChatRow[]>(
+    () =>
+      conversations.map((c) => ({
+        pairKey: `${CUST_ROOM_PREFIX}${c.workerId}`,
+        customerName: c.workerName,
+        lastText: c.lastText,
+        lastSenderRole: c.lastSenderRole,
+        lastAt: c.lastAt,
+        unread: c.unread,
+      })),
+    [conversations],
+  );
+
+  const inboxRows: WorkerChatRow[] = mode === "worker" ? workerRows : customerRowsAsWorkerShape;
+
+  const onInboxRowPress = useCallback(
+    (pairKey: string) => {
+      if (pairKey.startsWith(CUST_ROOM_PREFIX)) {
+        onOpenRoom({ workerId: pairKey.slice(CUST_ROOM_PREFIX.length) });
+      } else {
+        onOpenRoom({ pairKey });
+      }
+    },
+    [onOpenRoom],
+  );
+
+  const tabPad = 32 + Math.max(insets.bottom, 0);
+
+  const emptyTitle = t("worker.chat.emptyTitle");
+  const emptySub = t("worker.chat.emptySub");
 
   if (!customerId) {
     return (
       <View style={styles.safe}>
-        <Header insetTop={insets.top} onBack={onBack} />
+        <WorkerChatHero insetTop={insets.top} onBack={onBack} />
         <View style={styles.emptyWrap}>
-          <Text style={styles.emptyTitle}>Đăng nhập để xem tin nhắn</Text>
-          <Text style={styles.emptySub}>
-            Bạn cần đăng nhập để trò chuyện với đối tác CastNow.
-          </Text>
+          <Text style={styles.emptyTitle}>{t("chat.needLoginTitle")}</Text>
+          <Text style={styles.emptySub}>{t("chat.needLoginSub")}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (mode === "worker" && !workerUid) {
+    return (
+      <View style={styles.safe}>
+        <WorkerChatHero insetTop={insets.top} onBack={onBack} />
+        <View style={[styles.emptyWrap, { paddingBottom: tabPad }]}>
+          <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (inboxRows.length === 0) {
+    return (
+      <View style={styles.safe}>
+        <WorkerChatHero insetTop={insets.top} onBack={onBack} />
+        <View style={[styles.emptyWrap, { paddingBottom: tabPad }]}>
+          <MaterialCommunityIcons name="message-text-outline" size={48} color={W.textSubtle} />
+          <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+          <Text style={styles.emptySub}>{emptySub}</Text>
         </View>
       </View>
     );
@@ -140,235 +254,73 @@ export default function CustomerChatListScreen({ onBack, onOpenRoom }: Props) {
 
   return (
     <View style={styles.safe}>
-      <Header insetTop={insets.top} onBack={onBack} />
-
-      {conversations.length === 0 ? (
-        <View style={styles.emptyWrap}>
-          <MaterialCommunityIcons
-            name="message-text-outline"
-            size={48}
-            color={C.chevron}
-          />
-          <Text style={styles.emptyTitle}>Chưa có cuộc trò chuyện nào</Text>
-          <Text style={styles.emptySub}>
-            Khi đối tác chào giá hoặc nhắn tin về tin việc của bạn, cuộc trò chuyện sẽ
-            hiển thị tại đây.
-          </Text>
-        </View>
-      ) : (
-        <ScrollView
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: 32 + Math.max(insets.bottom, 0) },
-          ]}
-          showsVerticalScrollIndicator={false}
-        >
-          {conversations.map((conv) => (
-            <Pressable
-              key={`${conv.jobId}|${conv.workerId}`}
-              style={({ pressed }) => [
-                styles.row,
-                pressed && styles.rowPressed,
-              ]}
-              onPress={() =>
-                onOpenRoom({ jobId: conv.jobId, workerId: conv.workerId })
-              }
-              accessibilityRole="button"
-              accessibilityLabel={`Mở chat với ${conv.workerName}`}
-            >
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>
-                  {getInitials(conv.workerName)}
-                </Text>
-              </View>
-              <View style={styles.rowText}>
-                <View style={styles.rowTopLine}>
-                  <Text style={styles.rowName} numberOfLines={1}>
-                    {conv.workerName}
-                  </Text>
-                  <Text style={styles.rowTime}>{formatRelative(conv.lastAt)}</Text>
-                </View>
-                <Text style={styles.rowService} numberOfLines={1}>
-                  {conv.serviceTitle}
-                </Text>
-                <View style={styles.rowBottomLine}>
-                  <Text
-                    style={[
-                      styles.rowLast,
-                      conv.unread > 0 && styles.rowLastUnread,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {conv.lastText}
-                  </Text>
-                  {conv.unread > 0 ? (
-                    <View style={styles.badge}>
-                      <Text style={styles.badgeText}>
-                        {conv.unread > 9 ? "9+" : conv.unread}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              </View>
-            </Pressable>
-          ))}
-        </ScrollView>
-      )}
+      <WorkerChatHero insetTop={insets.top} onBack={onBack} />
+      <ScrollView
+        contentContainerStyle={[styles.listContent, { paddingBottom: tabPad }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <WorkerChatInboxRows rows={inboxRows} onRowPress={onInboxRowPress} formatRelative={formatWorkerRel} />
+      </ScrollView>
     </View>
   );
 }
 
-function Header({
-  insetTop,
-  onBack,
-}: {
-  insetTop: number;
-  onBack: () => void;
-}) {
+/** Hero tin nhắn — gradient indigo giống trang chủ. */
+function WorkerChatHero({ insetTop, onBack }: { insetTop: number; onBack: () => void }) {
+  const { t } = useLocale();
   return (
     <LinearGradient
-      colors={[C.gradientStart, C.gradientMid, C.gradientEnd]}
+      colors={[W.primaryDeep, W.primary, W.primaryLight]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
-      style={[styles.hero, { paddingTop: insetTop + 16 }]}
+      style={[styles.hero, { paddingTop: insetTop + 18 }]}
     >
-      <View style={styles.heroRow}>
+      <View style={styles.heroTopRow}>
         <Pressable
+          style={styles.heroBackBtn}
           onPress={onBack}
-          hitSlop={12}
+          hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          style={styles.backBtn}
+          accessibilityLabel={t("worker.chat.backA11y")}
         >
-          <Ionicons name="chevron-back" size={26} color="#FFFFFF" />
+          <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
         </Pressable>
-        <View style={styles.heroTitleWrap}>
-          <Text style={styles.heroTitle}>Tin nhắn</Text>
-          <Text style={styles.heroSub}>Trò chuyện với đối tác CastNow</Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.heroTitle}>{t("worker.chat.title")}</Text>
         </View>
-        <View style={styles.heroPlaceholder} />
       </View>
     </LinearGradient>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: C.canvas },
-
+  safe: { flex: 1, backgroundColor: W.bg },
   hero: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingBottom: 22,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
-  heroRow: {
+  heroTopRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
+    gap: 10,
   },
-  backBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  heroBackBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(255,255,255,0.18)",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.18)",
-  },
-  heroTitleWrap: { flex: 1, paddingHorizontal: 8 },
-  heroTitle: {
-    color: "#FFFFFF",
-    fontSize: 22,
-    fontWeight: "800",
-    letterSpacing: -0.3,
-  },
-  heroSub: {
     marginTop: 2,
-    color: "rgba(255,255,255,0.88)",
-    fontSize: 12,
-    fontWeight: "500",
   },
-  heroPlaceholder: { width: 44, height: 44 },
-
+  heroTitle: { color: "#FFFFFF", fontSize: 22, fontWeight: "800", letterSpacing: -0.3 },
   listContent: {
     paddingHorizontal: 12,
     paddingTop: 12,
     gap: 8,
   },
-
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderRadius: 16,
-    backgroundColor: C.card,
-  },
-  rowPressed: { opacity: 0.7 },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: C.primarySoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: {
-    color: C.primaryDeep,
-    fontSize: 15,
-    fontWeight: "800",
-  },
-  rowText: { flex: 1, minWidth: 0 },
-  rowTopLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  rowName: {
-    flex: 1,
-    color: C.text,
-    fontSize: 15,
-    fontWeight: "800",
-    letterSpacing: -0.2,
-  },
-  rowTime: {
-    color: C.textMuted,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  rowService: {
-    marginTop: 2,
-    color: C.primary,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  rowBottomLine: {
-    marginTop: 4,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  rowLast: {
-    flex: 1,
-    color: C.textMuted,
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  rowLastUnread: { color: C.text, fontWeight: "700" },
-  badge: {
-    minWidth: 20,
-    height: 20,
-    paddingHorizontal: 6,
-    borderRadius: 999,
-    backgroundColor: "#EF4444",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badgeText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-
   emptyWrap: {
     flex: 1,
     alignItems: "center",
@@ -377,13 +329,13 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   emptyTitle: {
-    color: C.text,
+    color: W.text,
     fontSize: 17,
     fontWeight: "800",
     textAlign: "center",
   },
   emptySub: {
-    color: C.textMuted,
+    color: W.textMuted,
     fontSize: 14,
     lineHeight: 20,
     textAlign: "center",

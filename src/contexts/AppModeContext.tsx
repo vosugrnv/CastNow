@@ -9,6 +9,8 @@ import React, {
 } from "react";
 import { Alert } from "react-native";
 
+import { isCastNowPartner } from "../lib/partnerAccess";
+import { useLocale } from "./LocaleContext";
 import { useUser } from "./UserContext";
 
 export type AppMode = "customer" | "worker";
@@ -31,27 +33,12 @@ type AppModeContextValue = {
 
 const AppModeContext = createContext<AppModeContextValue | undefined>(undefined);
 
-/**
- * User được mở không gian đối tác (worker) nếu role là worker/admin
- * hoặc hồ sơ đăng ký đối tác đã được duyệt.
- */
-function computeIsWorkerEnabled(
-  role: string | undefined,
-  status: string | undefined,
-): boolean {
-  if (role === "worker" || role === "admin") return true;
-  if (status === "approved") return true;
-  return false;
-}
-
 export function AppModeProvider({ children }: { children: React.ReactNode }) {
   const { user } = useUser();
+  const { t } = useLocale();
   const [mode, setModeState] = useState<AppMode>("customer");
 
-  const isWorkerEnabled = useMemo(
-    () => computeIsWorkerEnabled(user?.role, user?.partnerApplicationStatus),
-    [user?.role, user?.partnerApplicationStatus],
-  );
+  const isWorkerEnabled = useMemo(() => isCastNowPartner(user), [user]);
 
   useEffect(() => {
     let mounted = true;
@@ -90,26 +77,22 @@ export function AppModeProvider({ children }: { children: React.ReactNode }) {
   const requestWorkerMode = useCallback<AppModeContextValue["requestWorkerMode"]>(
     async (options) => {
       if (!isWorkerEnabled) {
-        Alert.alert(
-          "Chưa đăng ký đối tác",
-          "Để vào không gian dành cho đối tác (mẫu ảnh hoặc nhiếp ảnh gia), hãy gửi hồ sơ cho CastNow xét duyệt. Sau đó bạn có thể nhận casting, báo giá và quản lý lịch chụp của mình.",
-          [
-            { text: "Để sau", style: "cancel" },
-            options?.onRegisterPartner
-              ? {
-                  text: "Đăng ký đối tác",
-                  style: "default",
-                  onPress: options.onRegisterPartner,
-                }
-              : { text: "Đã hiểu", style: "default" },
-          ],
-        );
+        Alert.alert(t("partner.mode.notRegisteredTitle"), t("partner.mode.notRegisteredMsg"), [
+          { text: t("common.later"), style: "cancel" },
+          options?.onRegisterPartner
+            ? {
+                text: t("partner.mode.register"),
+                style: "default",
+                onPress: options.onRegisterPartner,
+              }
+            : { text: t("common.ok"), style: "default" },
+        ]);
         return false;
       }
       await setMode("worker");
       return true;
     },
-    [isWorkerEnabled, setMode],
+    [isWorkerEnabled, setMode, t],
   );
 
   const value = useMemo<AppModeContextValue>(

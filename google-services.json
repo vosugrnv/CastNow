@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "652964443226",
+    "project_id": "castnow-b78b5",
+    "storage_bucket": "castnow-b78b5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:652964443226:android:98f4c7448fb6ccb2671463",
+        "android_client_info": {
+          "package_name": "com.castnow"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBH8G5YTradU_V7pPtbXqs7W2dK4SLXMVE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,2 @@
+# App gọi qua supabase.functions.invoke khi user đã đăng nhập.
+verify_jwt = true

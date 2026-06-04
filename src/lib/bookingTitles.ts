@@ -1,12 +1,21 @@
+import type { AppLocale } from "../i18n/types";
+
 export type BookingProviderType = "model" | "photographer";
 
 /** Tiêu đề đơn casting hiển thị theo đối tượng đặt + hạng mục buổi chụp (không đổi tên category). */
 export function marketplaceJobDisplayTitle(
   providerType: BookingProviderType,
   categoryTitle: string,
+  locale: AppLocale = "vi",
 ): string {
   const cat = categoryTitle.trim();
   const catPhrase = cat ? cat.charAt(0).toLowerCase() + cat.slice(1) : "";
+  if (locale === "en") {
+    if (providerType === "photographer") {
+      return catPhrase ? `Book photographer — ${catPhrase}` : "Book photographer";
+    }
+    return catPhrase ? `Book model — ${catPhrase}` : "Book model";
+  }
   if (providerType === "photographer") {
     return catPhrase ? `Đặt nhiếp ảnh gia ${catPhrase}` : "Đặt nhiếp ảnh gia";
   }

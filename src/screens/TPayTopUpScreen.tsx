@@ -1,6 +1,11 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { useNavigation, RouteProp, useRoute, useFocusEffect } from "@react-navigation/native";
-import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import {
+  useNavigation,
+  useRoute,
+  useFocusEffect,
+  type NavigationProp,
+  type ParamListBase,
+} from "@react-navigation/native";
 import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
@@ -16,7 +21,10 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useCustomerNotificationFeed } from "../contexts/CustomerNotificationFeedContext";
+import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
+import { formatMinAmountVnd, isValidMinAmountVnd } from "../constants/minAmountVnd";
 import { payosConfigured } from "../lib/payos/payosApi";
 import { runPayOsWalletTopUp } from "../lib/payos/payosTopUpFlow";
 import { getCustomerWalletSummary } from "../lib/supabaseService";
@@ -35,8 +43,6 @@ const C = {
   line: "#E2E8F0",
 };
 
-const MIN_VND = 10_000;
-
 type MethodKey = "payos" | "momo" | "zalopay" | "bank";
 
 type MethodMeta = {
@@ -45,13 +51,6 @@ type MethodMeta = {
   subtitle: string;
   icon: keyof typeof MaterialCommunityIcons.glyphMap;
 };
-
-const PAYMENT_METHODS: MethodMeta[] = [
-  { key: "payos", title: "PayOS", subtitle: "VNPay, thẻ nội địa và ví qua cổng PayOS", icon: "credit-card-wireless-outline" },
-  { key: "momo", title: "Ví MoMo", subtitle: "Thanh toán qua ví MoMo", icon: "wallet-outline" },
-  { key: "zalopay", title: "ZaloPay", subtitle: "Thanh toán qua ZaloPay", icon: "qrcode-scan" },
-  { key: "bank", title: "Chuyển khoản ngân hàng", subtitle: "QR / TK công ty (thủ công)", icon: "bank-outline" },
-];
 
 function formatVnd(n: number): string {
   return new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.round(n))) + " đ";
@@ -67,12 +66,22 @@ function parseAmountDigits(raw: string): number | null {
 }
 
 export default function TPayTopUpScreen() {
-  const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
-  const route = useRoute<RouteProp<AccountStackParamList, "TPayTopUp">>();
+  const { t } = useLocale();
+  const { refreshRemote: refreshNotificationFeed } = useCustomerNotificationFeed();
+  const navigation = useNavigation<NavigationProp<ParamListBase>>();
+  const route = useRoute();
   const { user } = useUser();
   const uid = user?.authUid ?? "";
 
-  const [remaining, setRemaining] = useState(route.params?.availableBalance ?? 0);
+  const paymentMethods: MethodMeta[] = [
+    { key: "payos", title: "PayOS", subtitle: t("wallet.topUpScreen.method.payosSub"), icon: "credit-card-wireless-outline" },
+    { key: "momo", title: "MoMo", subtitle: t("wallet.topUpScreen.method.momoSub"), icon: "wallet-outline" },
+    { key: "zalopay", title: "ZaloPay", subtitle: t("wallet.topUpScreen.method.zalopaySub"), icon: "qrcode-scan" },
+    { key: "bank", title: t("wallet.topUpScreen.method.bank"), subtitle: t("wallet.topUpScreen.method.bankSub"), icon: "bank-outline" },
+  ];
+
+  const initialTopUpBalance = (route.params as { availableBalance?: number } | undefined)?.availableBalance;
+  const [remaining, setRemaining] = useState(initialTopUpBalance ?? 0);
   const [amountText, setAmountText] = useState("");
   const [method, setMethod] = useState<MethodKey | null>(() => (payosConfigured() ? "payos" : null));
   const [busy, setBusy] = useState(false);
@@ -90,9 +99,19 @@ export default function TPayTopUpScreen() {
   useFocusEffect(
     useCallback(() => {
       const tabNav = navigation.getParent();
-      if (!tabNav) return;
-      tabNav.setOptions({ tabBarStyle: { display: "none" } });
-      return () => tabNav.setOptions({ tabBarStyle: undefined });
+      if (!tabNav || typeof (tabNav as { setOptions?: unknown }).setOptions !== "function") return;
+      try {
+        (tabNav as { setOptions: (o: { tabBarStyle?: unknown }) => void }).setOptions({ tabBarStyle: { display: "none" } });
+      } catch {
+        /* tab bar có thể không tồn tại (vd. stack đối tác) */
+      }
+      return () => {
+        try {
+          (tabNav as { setOptions: (o: { tabBarStyle?: unknown }) => void }).setOptions({ tabBarStyle: undefined });
+        } catch {
+          /* ignore */
+        }
+      };
     }, [navigation]),
   );
 
@@ -107,33 +126,34 @@ export default function TPayTopUpScreen() {
   const methodEnabled = (k: MethodKey) => k === "payos" && payosReady;
 
   const canSubmit =
-    Boolean(uid) && amountVnd !== null && amountVnd >= MIN_VND && method !== null && methodEnabled(method);
+    Boolean(uid) &&
+    amountVnd !== null &&
+    isValidMinAmountVnd(amountVnd) &&
+    method !== null &&
+    methodEnabled(method);
 
-  const onChangeAmount = (t: string) => {
-    const digits = t.replace(/\D/g, "");
+  const onChangeAmount = (raw: string) => {
+    const digits = raw.replace(/\D/g, "");
     setAmountText(digits ? Number(digits).toLocaleString("vi-VN") : "");
   };
 
   const showInfo = () => {
-    Alert.alert(
-      "Nạp tiền Ví CastNow",
-      "Nhập số tiền tối thiểu 10.000 đ, chọn phương thức và bấm Nạp tiền. Với PayOS, bạn mở trang thanh toán rồi quay lại ứng dụng — số dư cập nhật khi hệ thống xác nhận.",
-    );
+    Alert.alert(t("wallet.topUpScreen.infoTitle"), t("wallet.topUpScreen.infoBody"));
   };
 
   const comingSoon = (name: string) => {
-    Alert.alert(name, "Phương thức này sẽ được bật trong bản cập nhật tiếp theo.");
+    Alert.alert(name, t("wallet.topUpScreen.methodSoon"));
   };
 
   const handleMethodPress = (k: MethodKey) => {
     if (!methodEnabled(k)) {
       if (k === "payos" && !payosReady) {
         Alert.alert(
-          "Chưa cấu hình PayOS",
-          "Thêm EXPO_PUBLIC_PAYOS_CLIENT_ID, EXPO_PUBLIC_PAYOS_API_KEY và EXPO_PUBLIC_PAYOS_CHECKSUM_KEY vào .env, chạy migration 009_payos_topup và deploy Edge Function \"payos-confirm\".",
+          t("wallet.topUpScreen.payosNotConfiguredTitle"),
+          t("wallet.topUpScreen.payosNotConfiguredMsg"),
         );
       } else {
-        comingSoon(PAYMENT_METHODS.find((m) => m.key === k)?.title ?? "");
+        comingSoon(paymentMethods.find((m) => m.key === k)?.title ?? "");
       }
       return;
     }
@@ -146,24 +166,20 @@ export default function TPayTopUpScreen() {
     try {
       const r = await runPayOsWalletTopUp(uid, amountVnd);
       await refreshBalance();
+      await refreshNotificationFeed();
+      const code = String(r.orderCode);
       if (r.credited) {
-        Alert.alert("Thành công", `Đã cộng ${formatVnd(amountVnd)} vào ví.`, [
-          { text: "Đóng", onPress: () => navigation.goBack() },
+        Alert.alert(t("wallet.topUpScreen.successTitle"), t("wallet.topUpScreen.successMsg", { amount: formatVnd(amountVnd), code }), [
+          { text: t("common.close"), onPress: () => navigation.goBack() },
         ]);
       } else if (r.detectedPaid) {
-        Alert.alert(
-          "PayOS báo đã nhận tiền",
-          `Nếu số dư chưa tăng, mở lại màn ví hoặc kiểm tra Edge \"payos-confirm\".${r.edgeMessage ? `\n\n${r.edgeMessage}` : ""}`,
-        );
+        Alert.alert(t("wallet.topUpScreen.payosPaidTitle"), t("wallet.topUpScreen.payosPaidMsg", { code }));
       } else {
-        Alert.alert(
-          "Chưa hoàn tất",
-          `Chưa thấy thanh toán xong trong thời gian chờ, hoặc chưa cộng được ví.${r.edgeMessage ? `\n\nChi tiết: ${r.edgeMessage}` : ""}`,
-        );
+        Alert.alert(t("wallet.topUpScreen.incompleteTitle"), t("wallet.topUpScreen.incompleteMsg", { code }));
       }
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      Alert.alert("Thanh toán", m);
+      Alert.alert(t("wallet.topUpScreen.errorTitle"), m);
     } finally {
       setBusy(false);
     }
@@ -176,12 +192,12 @@ export default function TPayTopUpScreen() {
           <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.headerIconBtn}>
             <Ionicons name="chevron-back" size={26} color={C.text} />
           </Pressable>
-          <Text style={styles.headerTitle}>Nạp tiền vào Ví CastNow</Text>
+          <Text style={styles.headerTitle}>{t("wallet.topUpScreen.title")}</Text>
           <View style={styles.headerIconBtn} />
         </View>
         <View style={styles.centerMsg}>
-          <Text style={styles.centerTitle}>Cần đăng nhập</Text>
-          <Text style={styles.centerSub}>Đăng nhập để nạp Ví CastNow.</Text>
+          <Text style={styles.centerTitle}>{t("wallet.topUpScreen.needLoginTitle")}</Text>
+          <Text style={styles.centerSub}>{t("wallet.topUpScreen.needLoginSub")}</Text>
         </View>
       </SafeAreaView>
     );
@@ -198,7 +214,7 @@ export default function TPayTopUpScreen() {
           <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.headerIconBtn}>
             <Ionicons name="chevron-back" size={26} color={C.text} />
           </Pressable>
-          <Text style={styles.headerTitle}>Nạp tiền vào Ví CastNow</Text>
+          <Text style={styles.headerTitle}>{t("wallet.topUpScreen.title")}</Text>
           <Pressable onPress={showInfo} hitSlop={12} style={styles.headerIconBtn}>
             <Ionicons name="information-circle-outline" size={26} color={C.muted} />
           </Pressable>
@@ -211,24 +227,26 @@ export default function TPayTopUpScreen() {
                 <Text style={styles.brandMark}>t</Text>
               </View>
               <View style={styles.flex1}>
-                <Text style={styles.captionMuted}>Số tiền còn lại</Text>
+                <Text style={styles.captionMuted}>{t("wallet.topUpScreen.remaining")}</Text>
                 <Text style={styles.balanceAmt}>{formatVnd(remaining)}</Text>
               </View>
             </View>
 
-            <Text style={styles.fieldLabel}>Nhập số tiền cần nạp</Text>
+            <Text style={styles.fieldLabel}>{t("wallet.topUpScreen.amountLabel")}</Text>
             <TextInput
               value={amountText}
               onChangeText={onChangeAmount}
-              placeholder="VD: 100.000"
+              placeholder={t("wallet.topUpScreen.amountPlaceholder")}
               placeholderTextColor={C.muted}
               keyboardType={Platform.OS === "ios" ? "number-pad" : "numeric"}
               style={styles.amountInput}
             />
-            <Text style={styles.hint}>Tối thiểu {formatVnd(MIN_VND)}</Text>
+            <Text style={styles.hint}>
+              {t("wallet.topUpScreen.minHint", { amount: formatMinAmountVnd() })}
+            </Text>
 
-            <Text style={[styles.fieldLabel, styles.methodsHeading]}>Phương thức thanh toán</Text>
-            {PAYMENT_METHODS.map((m) => {
+            <Text style={[styles.fieldLabel, styles.methodsHeading]}>{t("wallet.topUpScreen.methods")}</Text>
+            {paymentMethods.map((m) => {
               const sel = method === m.key && methodEnabled(m.key);
               const enabled = methodEnabled(m.key);
               const dim = !enabled;
@@ -243,9 +261,9 @@ export default function TPayTopUpScreen() {
                     <Text style={[styles.methodTitle, dim && styles.textDim]}>{m.title}</Text>
                     <Text style={styles.methodSub}>
                       {!enabled && m.key === "payos"
-                        ? "Chưa cấu hình PayOS trong ứng dụng — xem nút ?"
+                        ? t("wallet.topUpScreen.payosDisabledHint")
                         : !enabled && m.key !== "payos"
-                          ? "Sắp có"
+                          ? t("wallet.topUpScreen.comingSoonBadge")
                           : m.subtitle}
                     </Text>
                   </View>
@@ -264,7 +282,7 @@ export default function TPayTopUpScreen() {
             disabled={!canSubmit || busy}
             style={[styles.cta, (!canSubmit || busy) && styles.ctaDisabled]}
           >
-            {busy ? <ActivityIndicator color="#FFF" /> : <Text style={styles.ctaTxt}>Nạp tiền</Text>}
+            {busy ? <ActivityIndicator color="#FFF" /> : <Text style={styles.ctaTxt}>{t("wallet.topUpScreen.submit")}</Text>}
           </Pressable>
         </View>
       </KeyboardAvoidingView>

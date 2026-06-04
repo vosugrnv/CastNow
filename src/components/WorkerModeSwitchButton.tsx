@@ -4,6 +4,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 
 import { useAppMode } from "../contexts/AppModeContext";
+import { useLocale } from "../contexts/LocaleContext";
 
 type Variant = "compact" | "banner" | "pill";
 
@@ -24,6 +25,7 @@ export default function WorkerModeSwitchButton({
   onRegisterPartner,
 }: Props) {
   const { mode, isWorkerEnabled, setMode, requestWorkerMode } = useAppMode();
+  const { t } = useLocale();
 
   const goToWorker = () => {
     void requestWorkerMode({ onRegisterPartner });
@@ -40,7 +42,7 @@ export default function WorkerModeSwitchButton({
         onPress={isWorker ? goToCustomer : goToWorker}
         style={[styles.compact, isWorker ? styles.compactWorker : styles.compactCustomer]}
         accessibilityRole="button"
-        accessibilityLabel={isWorker ? "Chuyển về chế độ khách hàng" : "Chuyển sang chế độ đối tác"}
+        accessibilityLabel={isWorker ? t("partner.mode.a11yToCustomer") : t("partner.mode.a11yToPartner")}
         hitSlop={8}
       >
         <MaterialCommunityIcons
@@ -76,7 +78,7 @@ export default function WorkerModeSwitchButton({
             color="#FFFFFF"
           />
           <Text style={styles.pillText}>
-            {isWorker ? "Về khách hàng" : "Mở đối tác"}
+            {isWorker ? t("partner.mode.toCustomer") : t("partner.mode.openPartner")}
           </Text>
         </LinearGradient>
       </Pressable>
@@ -111,12 +113,10 @@ export default function WorkerModeSwitchButton({
         </View>
         <View style={styles.bannerTextCol}>
           <Text style={styles.bannerTitle}>
-            {isWorkerEnabled ? "Chuyển sang chế độ đối tác" : "Đăng ký làm đối tác"}
+            {isWorkerEnabled ? t("partner.mode.switchToPartner") : t("partner.mode.registerBanner")}
           </Text>
           <Text style={styles.bannerSub} numberOfLines={2}>
-            {isWorkerEnabled
-              ? "Nhận casting, tin nhắn và lịch chụp từ người đăng tuyển"
-              : "Kết nối casting, portfolio và lịch chụp — quản lý lịch và thu nhập trong một app"}
+            {isWorkerEnabled ? t("partner.mode.switchSubEnabled") : t("partner.mode.switchSubDisabled")}
           </Text>
         </View>
         <View style={styles.bannerChevron}>

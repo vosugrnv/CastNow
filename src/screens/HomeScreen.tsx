@@ -1,9 +1,10 @@
-import React, { useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
+import type { ImageSourcePropType } from "react-native";
 import {
   Alert,
   Dimensions,
+  Image,
   ImageBackground,
-  ImageSourcePropType,
   Platform,
   ScrollView,
   StyleSheet,
@@ -14,7 +15,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import CastNowServiceTile from "../components/CastNowServiceTile";
@@ -23,35 +24,39 @@ import {
   CASTNOW_HOME_PROMO_IMAGES,
   CASTNOW_HOME_REWARD_IMAGES,
 } from "../constants/castnowHomeImages";
+import { castnowServiceById } from "../data/castnowServices";
 import { castnowCustomer } from "../theme/customerTheme";
+import { useAppMode } from "../contexts/AppModeContext";
+import { useCustomerHomeChatUnreadDot } from "../contexts/CustomerChatReadContext";
+import { useWorkerAnyCustomerUnread } from "../contexts/WorkerChatReadContext";
+import { useCustomerNotificationFeed } from "../contexts/CustomerNotificationFeedContext";
 import { useFavoriteServices } from "../contexts/FavoriteServicesContext";
+import { useLocale } from "../contexts/LocaleContext";
+import { getServiceTitle } from "../i18n/services";
+import { getLocaleCatalog } from "../i18n/translate";
+import { useCPoints } from "../contexts/CPointsContext";
 import { useUser } from "../contexts/UserContext";
+import { useMarketplace } from "../contexts/MarketplaceContext";
+import { isCastNowPartner } from "../lib/partnerAccess";
+import { isSupabaseConfigured } from "../lib/supabase";
+import { getCustomerWalletSummary } from "../lib/supabaseService";
 import type { BookingFlowSelection } from "../navigation/HomeStack";
+
+function formatHomeWalletVnd(n: number): string {
+  return `${new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.round(n)))} đ`;
+}
 
 type Props = {
   onOpenLogin: () => void;
   onOpenExploreServices: () => void;
   onOpenBooking: (selectedService?: BookingFlowSelection) => void;
   onOpenChatList?: () => void;
+  onOpenNotifications?: () => void;
 };
 
-type RewardItem = {
+type PromoSlideMeta = {
   id: string;
-  partner: string;
-  title: string;
-  subtitle: string;
-  imageUri: string;
-};
-
-type PromoSlide = {
-  id: string;
-  tag: string;
-  headline: string;
-  /** URL từ mạng (cần kiểm tra còn 200 — một số id Unsplash đã 404). */
-  image?: string;
-  /** Ảnh bundle trong app — ưu tiên khi có. */
-  imageLocal?: ImageSourcePropType;
-  /** Gradient phủ ảnh — mặc định tối dưới; slide cPoints dùng ngang để lộ ảnh bên phải. */
+  image: ImageSourcePropType;
   overlayColors?: readonly [string, string, ...string[]];
   overlayStart?: { x: number; y: number };
   overlayEnd?: { x: number; y: number };
@@ -59,23 +64,11 @@ type PromoSlide = {
 
 const SCREEN_W = Dimensions.get("window").width;
 
-const promoSlides: PromoSlide[] = [
-  {
-    id: "p1",
-    tag: "CASTNOW",
-    headline: "Tìm casting – nhận booking – xây dựng portfolio",
-    image: CASTNOW_HOME_PROMO_IMAGES.casting,
-  },
-  {
-    id: "p2",
-    tag: "LOOKBOOK & SỰ KIỆN",
-    headline: "Chụp lookbook, sản phẩm, sự kiện — chọn đúng ekip cho brief của bạn",
-    image: CASTNOW_HOME_PROMO_IMAGES.lookbook,
-  },
+const promoMeta: PromoSlideMeta[] = [
+  { id: "p1", image: CASTNOW_HOME_PROMO_IMAGES.casting },
+  { id: "p2", image: CASTNOW_HOME_PROMO_IMAGES.lookbook },
   {
     id: "p3",
-    tag: "ƯU ĐÃI",
-    headline: "Tích cPoints — đổi quà cùng đối tác CastNow",
     image: CASTNOW_HOME_PROMO_IMAGES.cPoints,
     overlayColors: ["rgba(15,23,42,0.82)", "rgba(15,23,42,0.35)", "transparent"],
     overlayStart: { x: 0, y: 0.5 },
@@ -83,29 +76,11 @@ const promoSlides: PromoSlide[] = [
   },
 ];
 
-const rewards: RewardItem[] = [
-  {
-    id: "1",
-    partner: "Đối tác ẩm thực",
-    title: "Voucher 30.000đ",
-    subtitle: "Ưu đãi đồ uống & đồ ăn",
-    imageUri: CASTNOW_HOME_REWARD_IMAGES.foodPartner,
-  },
-  {
-    id: "2",
-    partner: "Nhà hàng đối tác",
-    title: "Voucher 25.000đ",
-    subtitle: "Giảm trực tiếp trên hóa đơn",
-    imageUri: CASTNOW_HOME_REWARD_IMAGES.restaurant,
-  },
-  {
-    id: "3",
-    partner: "Fast food",
-    title: "Voucher 50.000đ",
-    subtitle: "Combo gia đình cuối tuần",
-    imageUri: CASTNOW_HOME_REWARD_IMAGES.dining,
-  },
-];
+const rewardImages = [
+  CASTNOW_HOME_REWARD_IMAGES.foodPartner,
+  CASTNOW_HOME_REWARD_IMAGES.restaurant,
+  CASTNOW_HOME_REWARD_IMAGES.dining,
+] as const;
 
 const cardShadow = Platform.select({
   ios: {
@@ -128,9 +103,13 @@ const C = {
 function HeaderLoggedOut({
   onOpenLogin,
   onChatPress,
+  helloLabel,
+  authCta,
 }: {
   onOpenLogin: () => void;
   onChatPress?: () => void;
+  helloLabel: string;
+  authCta: string;
 }) {
   const insets = useSafeAreaInsets();
   return (
@@ -141,7 +120,7 @@ function HeaderLoggedOut({
       style={[styles.headerGradient, { paddingTop: insets.top + 14, paddingBottom: 22 }]}
     >
       <View style={styles.headerTopRow}>
-        <Text style={styles.headerHello}>Xin chào</Text>
+        <Text style={styles.headerHello}>{helloLabel}</Text>
         <View style={styles.headerActionsRow}>
           <TouchableOpacity activeOpacity={0.88} style={styles.chatBtn} onPress={onChatPress}>
             <Ionicons name="chatbubble-ellipses-outline" size={22} color="#FFFFFF" />
@@ -151,7 +130,7 @@ function HeaderLoggedOut({
 
       <TouchableOpacity activeOpacity={0.92} style={styles.authOuter} onPress={onOpenLogin}>
         <View style={styles.authInner}>
-          <Text style={styles.authText}>Đăng nhập / Tạo tài khoản</Text>
+          <Text style={styles.authText}>{authCta}</Text>
         </View>
       </TouchableOpacity>
     </LinearGradient>
@@ -162,10 +141,23 @@ function HeaderLoggedIn({
   displayName,
   onChatPress,
   onRegisterPartner,
+  helloNameLabel,
+  onNotificationsPress,
+  notificationUnreadCount,
+  notificationsA11yLabel,
+  showChatUnreadDot,
+  showWorkerModeSwitch,
 }: {
   displayName: string;
   onChatPress: () => void;
   onRegisterPartner?: () => void;
+  helloNameLabel: string;
+  onNotificationsPress?: () => void;
+  notificationUnreadCount: number;
+  notificationsA11yLabel: string;
+  showChatUnreadDot: boolean;
+  /** Ẩn khi đang ở chế độ đối tác — casting đã có tab Activity; chỉ cần nút chuông + chat. */
+  showWorkerModeSwitch: boolean;
 }) {
   const insets = useSafeAreaInsets();
   return (
@@ -177,13 +169,25 @@ function HeaderLoggedIn({
     >
       <View style={styles.headerTopRow}>
         <Text style={styles.headerHelloLoggedIn} numberOfLines={1}>
-          Xin chào {displayName}
+          {helloNameLabel}
         </Text>
         <View style={styles.headerActionsRow}>
-          <WorkerModeSwitchButton variant="compact" onRegisterPartner={onRegisterPartner} />
+          {showWorkerModeSwitch ? (
+            <WorkerModeSwitchButton variant="compact" onRegisterPartner={onRegisterPartner} />
+          ) : null}
+          <TouchableOpacity
+            activeOpacity={0.88}
+            style={styles.chatBtn}
+            onPress={onNotificationsPress}
+            accessibilityRole="button"
+            accessibilityLabel={notificationsA11yLabel}
+          >
+            <Ionicons name="notifications-outline" size={22} color="#FFFFFF" />
+            {notificationUnreadCount > 0 ? <View style={styles.bellDot} /> : null}
+          </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.88} style={styles.chatBtn} onPress={onChatPress}>
             <Ionicons name="chatbubble-ellipses-outline" size={22} color="#FFFFFF" />
-            <View style={styles.notifDot} />
+            {showChatUnreadDot ? <View style={styles.notifDot} /> : null}
           </TouchableOpacity>
         </View>
       </View>
@@ -196,36 +200,59 @@ function WalletPointsSummary({
   pointsLabel,
   onWalletPress,
   onPointsPress,
+  showPoints,
+  avatarUri,
 }: {
   balanceLabel: string;
   pointsLabel: string;
   onWalletPress: () => void;
-  onPointsPress: () => void;
+  onPointsPress?: () => void;
+  showPoints: boolean;
+  avatarUri?: string;
 }) {
   return (
     <View style={[styles.summaryCard, cardShadow]}>
-      <TouchableOpacity style={styles.summaryHalf} activeOpacity={0.88} onPress={onWalletPress}>
-        <View style={styles.summaryCoinWrap}>
-          <Text style={styles.summaryCoinLetter}>c</Text>
+      <TouchableOpacity
+        style={[styles.summaryHalf, !showPoints && styles.summaryHalfFull]}
+        activeOpacity={0.88}
+        onPress={onWalletPress}
+      >
+        <View style={styles.summaryWalletAvatarWrap}>
+          {avatarUri ? (
+            <Image source={{ uri: avatarUri }} style={styles.summaryWalletAvatarImg} />
+          ) : (
+            <MaterialCommunityIcons name="account-circle" size={30} color="#94A3B8" />
+          )}
         </View>
         <View style={styles.summaryHalfSpacer} />
         <Text style={styles.summaryValue}>{balanceLabel}</Text>
         <Ionicons name="chevron-forward" size={18} color="#C7C7CC" style={styles.summaryChevron} />
       </TouchableOpacity>
 
-      <View style={styles.summaryDivider} />
-
-      <TouchableOpacity style={styles.summaryHalf} activeOpacity={0.88} onPress={onPointsPress}>
-        <MaterialCommunityIcons name="medal-outline" size={26} color="#D4AF37" />
-        <View style={styles.summaryHalfSpacer} />
-        <Text style={styles.summaryValue}>{pointsLabel}</Text>
-        <Ionicons name="chevron-forward" size={18} color="#C7C7CC" style={styles.summaryChevron} />
-      </TouchableOpacity>
+      {showPoints ? (
+        <>
+          <View style={styles.summaryDivider} />
+          <TouchableOpacity style={styles.summaryHalf} activeOpacity={0.88} onPress={onPointsPress}>
+            <MaterialCommunityIcons name="medal-outline" size={26} color="#D4AF37" />
+            <View style={styles.summaryHalfSpacer} />
+            <Text style={styles.summaryValue}>{pointsLabel}</Text>
+            <Ionicons name="chevron-forward" size={18} color="#C7C7CC" style={styles.summaryChevron} />
+          </TouchableOpacity>
+        </>
+      ) : null}
     </View>
   );
 }
 
-function PromoCarousel({ onPromoPress }: { onPromoPress: () => void }) {
+function PromoCarousel({
+  onPromoPress,
+  slides,
+  promoCta,
+}: {
+  onPromoPress: (slideIndex: number) => void;
+  slides: ReadonlyArray<{ tag: string; headline: string }>;
+  promoCta: string;
+}) {
   const slideW = SCREEN_W - 36;
   const snap = slideW + 12;
 
@@ -240,36 +267,40 @@ function PromoCarousel({ onPromoPress }: { onPromoPress: () => void }) {
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={[styles.promoScrollContent, { paddingRight: 18 }]}
     >
-      {promoSlides.map((slide) => (
+      {promoMeta.map((meta, index) => {
+        const copy = slides[index];
+        if (!copy) return null;
+        return (
         <TouchableOpacity
-          key={slide.id}
+          key={meta.id}
           activeOpacity={0.95}
           style={[styles.promoCard, { width: slideW }]}
-          onPress={onPromoPress}
+          onPress={() => onPromoPress(index)}
         >
           <ImageBackground
-            source={slide.imageLocal ?? { uri: slide.image! }}
+            source={meta.image}
             style={styles.promoImage}
             imageStyle={styles.promoImageRadius}
             resizeMode="cover"
           >
             <LinearGradient
-              colors={slide.overlayColors ?? (["rgba(0,0,0,0.05)", "rgba(0,0,0,0.55)"] as const)}
+              colors={meta.overlayColors ?? (["rgba(0,0,0,0.05)", "rgba(0,0,0,0.55)"] as const)}
               style={styles.promoOverlay}
-              start={slide.overlayStart ?? { x: 0.5, y: 0 }}
-              end={slide.overlayEnd ?? { x: 0.5, y: 1 }}
+              start={meta.overlayStart ?? { x: 0.5, y: 0 }}
+              end={meta.overlayEnd ?? { x: 0.5, y: 1 }}
             >
               <View style={styles.promoTag}>
-                <Text style={styles.promoTagText}>{slide.tag}</Text>
+                <Text style={styles.promoTagText}>{copy.tag}</Text>
               </View>
-              <Text style={styles.promoHeadline}>{slide.headline}</Text>
+              <Text style={styles.promoHeadline}>{copy.headline}</Text>
               <View style={styles.promoCta}>
-                <Text style={styles.promoCtaText}>Đăng ký ngay</Text>
+                <Text style={styles.promoCtaText}>{promoCta}</Text>
               </View>
             </LinearGradient>
           </ImageBackground>
         </TouchableOpacity>
-      ))}
+        );
+      })}
     </ScrollView>
   );
 }
@@ -279,22 +310,93 @@ export default function HomeScreen({
   onOpenExploreServices,
   onOpenBooking,
   onOpenChatList,
+  onOpenNotifications,
 }: Props) {
   const navigation = useNavigation();
   const { user } = useUser();
+  const { refreshMarketplaceRemote } = useMarketplace();
+  const { pointsDisplay } = useCPoints();
+  const { unreadCount: notificationUnreadCount } = useCustomerNotificationFeed();
+  const { mode } = useAppMode();
+  const customerChatUnread = useCustomerHomeChatUnreadDot();
+  const workerChatUnread = useWorkerAnyCustomerUnread();
+  const showChatUnreadDot = mode === "worker" ? workerChatUnread : customerChatUnread;
+  const { locale, t } = useLocale();
+  const partnerUser = isCastNowPartner(user);
   const { homeServices } = useFavoriteServices();
+  const homeCopy = getLocaleCatalog(locale).home;
 
   const isLoggedIn = !!user?.authUid;
+  const [walletBalanceVnd, setWalletBalanceVnd] = useState<number | null>(null);
+
+  const loadWalletBalance = useCallback(async () => {
+    const uid = user?.authUid?.trim();
+    if (!uid || !isSupabaseConfigured) {
+      setWalletBalanceVnd(0);
+      return;
+    }
+    try {
+      const s = await getCustomerWalletSummary(uid);
+      setWalletBalanceVnd(s.availableBalance);
+    } catch {
+      setWalletBalanceVnd(0);
+    }
+  }, [user?.authUid]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isLoggedIn) {
+        setWalletBalanceVnd(null);
+        return;
+      }
+      void loadWalletBalance();
+      if (mode === "worker" && partnerUser && isSupabaseConfigured) {
+        void refreshMarketplaceRemote();
+      }
+    }, [isLoggedIn, loadWalletBalance, mode, partnerUser, refreshMarketplaceRemote]),
+  );
+
+  const walletBalanceLabel = useMemo(() => {
+    if (!isLoggedIn) return t("home.balanceZero");
+    if (walletBalanceVnd === null) return t("common.loading");
+    return formatHomeWalletVnd(walletBalanceVnd);
+  }, [isLoggedIn, walletBalanceVnd, t]);
 
   const displayName = useMemo(() => {
-    if (!user) return "Khách";
+    if (!user) return t("home.guest");
     const raw =
       user.displayName?.trim() ||
       user.phoneNumber?.trim() ||
       user.email?.trim() ||
       "";
-    return raw || "Khách";
-  }, [user]);
+    return raw || t("home.guest");
+  }, [user, t]);
+
+  const helloNameLabel = useMemo(
+    () => t("home.helloName", { name: displayName }),
+    [displayName, t],
+  );
+
+  const localizedServices = useMemo(
+    () =>
+      homeServices.map((item) => {
+        const key = item.id as keyof typeof homeCopy.services;
+        const title =
+          key in homeCopy.services ? homeCopy.services[key] : item.title;
+        return { ...item, title };
+      }),
+    [homeServices, homeCopy.services],
+  );
+
+  const localizedRewards = useMemo(
+    () =>
+      homeCopy.rewards.map((reward, index) => ({
+        id: String(index + 1),
+        ...reward,
+        imageUri: rewardImages[index] ?? rewardImages[0],
+      })),
+    [homeCopy.rewards],
+  );
 
   const openMemberPoints = () => {
     const tabNav = navigation.getParent();
@@ -304,8 +406,12 @@ export default function HomeScreen({
     });
   };
 
-  const walletSoon = () => {
-    Alert.alert("CastNow", "Ví và thanh toán đang được hoàn thiện.");
+  const openWallet = () => {
+    const tabNav = navigation.getParent();
+    (tabNav as { navigate: (name: string, params?: object) => void } | undefined)?.navigate("Account", {
+      screen: "TPay",
+      params: { initialTab: "account" },
+    });
   };
 
   const openChat = () => {
@@ -313,19 +419,44 @@ export default function HomeScreen({
       onOpenChatList();
       return;
     }
-    Alert.alert("CastNow", "Tin nhắn đang được hoàn thiện.");
+    Alert.alert(t("common.castnow"), t("home.chatSoon"));
+  };
+
+  const openNotifications = () => {
+    if (onOpenNotifications) {
+      onOpenNotifications();
+      return;
+    }
+    Alert.alert(t("common.castnow"), t("notif.customer.screenTitle"));
   };
 
   const rewardsSoon = () => {
-    Alert.alert("CastNow", "Đổi quà cPoints đang được hoàn thiện.");
+    Alert.alert(t("common.castnow"), t("home.rewardsSoon"));
   };
 
-  const openPartnerRegistration = () => {
+  const openPartnerRegistration = useCallback(() => {
     const tabNav = navigation.getParent();
     (tabNav as { navigate: (name: string, params?: object) => void } | undefined)?.navigate("Account", {
       screen: "PartnerRegister",
     });
-  };
+  }, [navigation]);
+
+  const LOOKBOOK_SERVICE_ID = "3";
+
+  const handlePromoPress = useCallback(
+    (slideIndex: number) => {
+      if (slideIndex === 1) {
+        const svc = castnowServiceById(LOOKBOOK_SERVICE_ID);
+        onOpenBooking({
+          id: LOOKBOOK_SERVICE_ID,
+          title: getServiceTitle(locale, LOOKBOOK_SERVICE_ID, svc?.title ?? "Lookbook"),
+        });
+        return;
+      }
+      openPartnerRegistration();
+    },
+    [locale, onOpenBooking, openPartnerRegistration],
+  );
 
   return (
     <>
@@ -340,53 +471,79 @@ export default function HomeScreen({
           <>
             <HeaderLoggedIn
               displayName={displayName}
+              helloNameLabel={helloNameLabel}
               onChatPress={openChat}
               onRegisterPartner={openPartnerRegistration}
+              onNotificationsPress={openNotifications}
+              notificationUnreadCount={notificationUnreadCount}
+              notificationsA11yLabel={t("notif.customer.screenTitle")}
+              showChatUnreadDot={showChatUnreadDot}
+              showWorkerModeSwitch={mode !== "worker"}
             />
             <View style={styles.summaryOverlap}>
               <WalletPointsSummary
-                balanceLabel="0 đ"
-                pointsLabel="0 cPoints"
-                onWalletPress={walletSoon}
-                onPointsPress={openMemberPoints}
+                balanceLabel={walletBalanceLabel}
+                pointsLabel={
+                  partnerUser
+                    ? `${pointsDisplay} ${t("member.pointsUnit")}`
+                    : t("home.pointsZero")
+                }
+                onWalletPress={openWallet}
+                onPointsPress={partnerUser ? openMemberPoints : undefined}
+                showPoints={partnerUser}
+                avatarUri={user?.avatarUri?.trim() || undefined}
               />
             </View>
           </>
         ) : (
-          <HeaderLoggedOut onOpenLogin={onOpenLogin} onChatPress={openChat} />
+          <HeaderLoggedOut
+            onOpenLogin={onOpenLogin}
+            onChatPress={openChat}
+            helloLabel={t("home.hello")}
+            authCta={t("home.authCta")}
+          />
         )}
 
         <View style={[styles.sectionCard, isLoggedIn ? styles.sectionCardLoggedIn : null]}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Hạng mục</Text>
+            <Text style={styles.sectionTitle}>{t("home.categories")}</Text>
             <View style={styles.sectionHeaderRight}>
               <TouchableOpacity activeOpacity={0.85} onPress={onOpenExploreServices} style={styles.viewAllBtn}>
-                <Text style={styles.sectionLink}>Xem tất cả</Text>
+                <Text style={styles.sectionLink}>{t("home.viewAll")}</Text>
               </TouchableOpacity>
               <Feather name="chevron-right" size={18} color={C.linkTeal} />
             </View>
           </View>
 
           <View style={styles.servicesGrid}>
-            {homeServices.map((item) => (
+            {localizedServices.map((item) => (
               <CastNowServiceTile
                 key={item.id}
                 item={item}
                 badge="none"
-                onPress={() => onOpenBooking({ id: item.id, title: item.title })}
+                onPress={() =>
+                  onOpenBooking({
+                    id: item.id,
+                    title: getServiceTitle(locale, item.id, item.title),
+                  })
+                }
               />
             ))}
           </View>
         </View>
 
         <View style={styles.promoSection}>
-          <PromoCarousel onPromoPress={openPartnerRegistration} />
+          <PromoCarousel
+            onPromoPress={handlePromoPress}
+            slides={homeCopy.promos}
+            promoCta={t("home.promoCta")}
+          />
         </View>
 
         <View style={styles.rewardsWrap}>
           <View style={[styles.sectionHeaderRow, styles.rewardsHeader]}>
             <TouchableOpacity activeOpacity={0.85} style={styles.rewardsTitleRow} onPress={rewardsSoon}>
-              <Text style={styles.sectionTitle}>cPoints & quà</Text>
+              <Text style={styles.sectionTitle}>{t("home.rewardsSection")}</Text>
               <Feather name="chevron-right" size={20} color={C.linkTeal} />
             </TouchableOpacity>
           </View>
@@ -397,7 +554,7 @@ export default function HomeScreen({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.rewardsScrollContent}
           >
-            {rewards.map((item) => (
+            {localizedRewards.map((item) => (
               <TouchableOpacity key={item.id} activeOpacity={0.9} style={styles.rewardCard} onPress={rewardsSoon}>
                 <ImageBackground
                   source={{ uri: item.imageUri }}
@@ -413,7 +570,7 @@ export default function HomeScreen({
                   >
                     <Text style={styles.rewardPartner}>{item.partner}</Text>
                     <View style={styles.rewardChip}>
-                      <Text style={styles.rewardChipText}>cPoints</Text>
+                      <Text style={styles.rewardChipText}>{t("home.cPointsBadge")}</Text>
                     </View>
                     <View style={{ flex: 1 }} />
                     <View>
@@ -494,6 +651,17 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: "#FFFFFF",
   },
+  bellDot: {
+    position: "absolute",
+    top: 8,
+    right: 9,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: C.redNew,
+    borderWidth: 1.5,
+    borderColor: "#FFFFFF",
+  },
   authOuter: {
     marginTop: 18,
     alignSelf: "center",
@@ -536,6 +704,9 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 6,
   },
+  summaryHalfFull: {
+    flex: 1,
+  },
   summaryHalfSpacer: {
     flex: 1,
     minWidth: 4,
@@ -548,20 +719,21 @@ const styles = StyleSheet.create({
     height: 40,
     backgroundColor: "#E5E5EA",
   },
-  summaryCoinWrap: {
+  summaryWalletAvatarWrap: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#FFD569",
+    backgroundColor: "#F1F5F9",
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 2,
-    borderColor: "#F5C542",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "#E2E8F0",
+    overflow: "hidden",
   },
-  summaryCoinLetter: {
-    fontSize: 15,
-    fontWeight: "900",
-    color: "#B8860B",
+  summaryWalletAvatarImg: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
   },
   summaryValue: {
     fontSize: 15,

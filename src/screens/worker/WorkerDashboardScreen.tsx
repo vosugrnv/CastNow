@@ -2,42 +2,46 @@ import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { useLocale } from "../../contexts/LocaleContext";
 import { revenueTrend, workerRevenue } from "../../data/workerMock";
 
 const money = (value: number) =>
   `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(value)} đ`;
 
 export default function WorkerDashboardScreen() {
+  const { t } = useLocale();
   const maxValue = Math.max(...revenueTrend.map((item) => item.value));
 
   return (
     <ScrollView style={styles.safe} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      <Text style={styles.screenTitle}>Dashboard thợ</Text>
+      <Text style={styles.screenTitle}>{t("worker.dashboard.title")}</Text>
 
       <View style={styles.summaryCard}>
         <View>
-          <Text style={styles.cardLabel}>Doanh thu hôm nay</Text>
+          <Text style={styles.cardLabel}>{t("worker.dashboard.revenueToday")}</Text>
           <Text style={styles.todayValue}>{money(workerRevenue.today)}</Text>
         </View>
         <View style={styles.rateBadge}>
           <Ionicons name="checkmark-circle" size={16} color="#16A34A" />
-          <Text style={styles.rateText}>{workerRevenue.completionRate}% hoàn thành</Text>
+          <Text style={styles.rateText}>
+            {t("worker.dashboard.completion", { rate: workerRevenue.completionRate })}
+          </Text>
         </View>
       </View>
 
       <View style={styles.gridRow}>
         <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>Tuần này</Text>
+          <Text style={styles.metricLabel}>{t("worker.dashboard.week")}</Text>
           <Text style={styles.metricValue}>{money(workerRevenue.week)}</Text>
         </View>
         <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>Tháng này</Text>
+          <Text style={styles.metricLabel}>{t("worker.dashboard.month")}</Text>
           <Text style={styles.metricValue}>{money(workerRevenue.month)}</Text>
         </View>
       </View>
 
       <View style={styles.chartCard}>
-        <Text style={styles.chartTitle}>Biểu đồ doanh thu tuần</Text>
+        <Text style={styles.chartTitle}>{t("worker.dashboard.chartTitle")}</Text>
         <View style={styles.chartWrap}>
           {revenueTrend.map((item) => (
             <View key={item.label} style={styles.barItem}>

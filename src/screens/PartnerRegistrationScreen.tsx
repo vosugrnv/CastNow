@@ -1,9 +1,9 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as ImagePicker from "expo-image-picker";
-import { useNavigation, useFocusEffect } from "@react-navigation/native";
+import { CommonActions, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -20,12 +20,16 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { CASTNOW_MODEL_EXPERTISE_OPTIONS } from "../data/castnowServices";
+import { CASTNOW_MODEL_EXPERTISE_OPTIONS, castnowServiceDisplayTitle } from "../data/castnowServices";
+import { authNameFieldProps } from "../lib/authFormAutofill";
 import { formatErrorMessage } from "../lib/formatErrorMessage";
+import { ImeSafeTextInput } from "../components/ImeSafeTextInput";
+import { isValidPersonName, sanitizePersonNameInput, usePersonNameInput } from "../lib/personName";
 import type { BookingProviderType } from "../lib/bookingTitles";
 import { submitPartnerApplication } from "../lib/supabaseService";
 import { uploadPartnerRegistrationAsset } from "../lib/uploadUserAvatar";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
+import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
 import { castnowCustomer } from "../theme/customerTheme";
 
@@ -66,18 +70,22 @@ function ageFromDob(day: number, month: number, year: number): number {
   return age;
 }
 
-type PickKind = "portrait" | "id_card";
-
-function findBottomTabNavigation(nav: { getParent?: () => any } | undefined): any {
-  let p = nav?.getParent?.();
-  for (let i = 0; i < 8 && p; i++) {
+function findTabNavigator(nav: { getParent?: () => unknown }): { addListener: (e: string, cb: () => void) => () => void; getState: () => { type?: string; index: number; routes: { name?: string }[] } } | null {
+  let p: { getParent?: () => unknown; getState?: () => unknown } | undefined = nav as { getParent?: () => unknown };
+  p = typeof p.getParent === "function" ? (p.getParent() as typeof p) : undefined;
+  for (let i = 0; i < 10 && p; i++) {
     try {
-      const st = typeof p.getState === "function" ? p.getState() : null;
-      if (st?.type === "tab") return p;
+      const st = typeof p.getState === "function" ? (p.getState() as { type?: string }) : null;
+      if (st?.type === "tab") {
+        return p as {
+          addListener: (e: string, cb: () => void) => () => void;
+          getState: () => { type?: string; index: number; routes: { name?: string }[] };
+        };
+      }
     } catch {
       /* ignore */
     }
-    p = p.getParent?.();
+    p = typeof p.getParent === "function" ? (p.getParent() as typeof p) : undefined;
   }
   return null;
 }
@@ -86,12 +94,16 @@ export default function PartnerRegistrationScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const insets = useSafeAreaInsets();
   const { user, refreshUser } = useUser();
+  const { t, locale } = useLocale();
   const uid = user?.authUid ?? "";
 
   const [portraitUri, setPortraitUri] = useState<string | null>(null);
-  const [idCardUri, setIdCardUri] = useState<string | null>(null);
-  const [fullName, setFullName] = useState(user?.displayName?.trim() ?? "");
-  const [citizenId, setCitizenId] = useState("");
+  const [portraitMime, setPortraitMime] = useState<string | null>(null);
+  const fullNameField = usePersonNameInput({
+    fieldId: "partner-full-name",
+    initialValue: user?.displayName?.trim() ?? "",
+    remountToken: uid,
+  });
   const [birthDay, setBirthDay] = useState("");
   const [birthMonth, setBirthMonth] = useState("");
   const [birthYear, setBirthYear] = useState("");
@@ -102,74 +114,134 @@ export default function PartnerRegistrationScreen() {
   const [registrationKind, setRegistrationKind] = useState<BookingProviderType>("model");
   const [busy, setBusy] = useState(false);
 
-  useFocusEffect(
-    useCallback(() => {
-      const tabNav = findBottomTabNavigation(navigation);
-      tabNav?.setOptions({ tabBarStyle: { display: "none" } });
-      return () => tabNav?.setOptions({ tabBarStyle: undefined });
-    }, [navigation]),
-  );
+  const leaveRegistration = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    navigation.navigate("AccountMain");
+  };
+
+  useEffect(() => {
+    const onBlur = () => {
+      setExpertiseOpen(false);
+    };
+    return navigation.addListener("blur", onBlur);
+  }, [navigation]);
+
+  /** Rời tab Tài khoản (vd. sang Trang chủ) trong khi vẫn đang ở form đăng ký → pop về AccountMain để không kẹt form khi quay lại. */
+  useEffect(() => {
+    const tabNav = findTabNavigator(navigation);
+    if (!tabNav) return;
+
+    const onTabState = () => {
+      try {
+        const state = tabNav.getState();
+        if (!state || state.type !== "tab") return;
+        const tabName = state.routes[state.index]?.name;
+        // Chỉ pop khi còn màn trên stack — tránh POP_TO_TOP khi navigator đã ở root hoặc đã unmount.
+        if (tabName !== "Account" && navigation.canGoBack()) {
+          navigation.dispatch(
+            CommonActions.reset({
+              index: 0,
+              routes: [{ name: "AccountMain" }],
+            }),
+          );
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+
+    return tabNav.addListener("state", onTabState);
+  }, [navigation]);
 
   const expertiseTitle = useMemo(
-    () => CASTNOW_MODEL_EXPERTISE_OPTIONS.find((s) => s.id === expertiseId)?.title ?? "",
-    [expertiseId],
+    () => {
+      const s = CASTNOW_MODEL_EXPERTISE_OPTIONS.find((x) => x.id === expertiseId);
+      if (!s) return "";
+      return castnowServiceDisplayTitle(s, locale);
+    },
+    [expertiseId, locale],
   );
 
-  const pickImage = async (kind: PickKind) => {
-    const libPerm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!libPerm.granted) {
-      Alert.alert("Cần quyền ảnh", "Cho phép CastNow truy cập thư viện ảnh để đính kèm hồ sơ.");
+  const openPortraitPicker = () => {
+    if (Platform.OS === "web") {
+      void pickPortraitFromSource("library");
       return;
     }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
+    Alert.alert(t("partner.register.portraitSection"), t("partner.register.portraitPickSheetMsg"), [
+      { text: t("common.cancel"), style: "cancel" },
+      { text: t("profile.photoLibrary"), onPress: () => void pickPortraitFromSource("library") },
+      ...(Platform.OS === "android" || Platform.OS === "ios"
+        ? [{ text: t("profile.camera"), onPress: () => void pickPortraitFromSource("camera") } as const]
+        : []),
+    ]);
+  };
+
+  const pickPortraitFromSource = async (mode: "library" | "camera") => {
+    const opts: ImagePicker.ImagePickerOptions = {
       allowsEditing: true,
-      aspect: kind === "portrait" ? [3, 4] : [16, 10],
+      aspect: [3, 4],
       quality: 0.88,
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-    });
+      mediaTypes: ["images"],
+    };
+
+    if (mode === "camera") {
+      const camPerm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!camPerm.granted) {
+        Alert.alert(t("profile.camPermTitle"), t("profile.camPermMsg"));
+        return;
+      }
+    } else {
+      const libPerm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!libPerm.granted) {
+        Alert.alert(t("partner.register.photoPermTitle"), t("partner.register.photoPermMsg"));
+        return;
+      }
+    }
+
+    const result =
+      mode === "camera"
+        ? await ImagePicker.launchCameraAsync(opts)
+        : await ImagePicker.launchImageLibraryAsync(opts);
 
     if (result.canceled || !result.assets?.[0]?.uri) return;
-    const uri = result.assets[0].uri;
-    if (kind === "portrait") setPortraitUri(uri);
-    else setIdCardUri(uri);
+    const asset = result.assets[0];
+    setPortraitUri(asset.uri);
+    setPortraitMime(asset.mimeType ?? null);
   };
 
   const validationError = (): string | null => {
-    if (!uid) return "Vui lòng đăng nhập trước khi gửi hồ sơ.";
-    if (!portraitUri) return "Vui lòng thêm ảnh chân dung.";
-    if (!idCardUri) return registrationKind === "photographer"
-      ? "Vui lòng thêm ảnh CCCD hoặc GPKD studio."
-      : "Vui lòng thêm ảnh căn cước công dân.";
-    if (fullName.trim().length < 2) return "Họ tên cần ít nhất 2 ký tự.";
-    const cccd = citizenId.replace(/\D/g, "");
-    if (cccd.length !== 9 && cccd.length !== 12) return "Số CCCD (hoặc CMND cũ) phải có 9 hoặc 12 số.";
+    if (!uid) return t("partner.register.needLoginErr");
+    if (!portraitUri) return t("partner.register.needPortrait");
+    if (!isValidPersonName(fullNameField.getValue())) return t("partner.register.nameShort");
     const d = parseUnsignedInt(birthDay) || 0;
     const m = parseUnsignedInt(birthMonth) || 0;
     const y = parseUnsignedInt(birthYear) || 0;
-    if (!isValidDob(d, m, y)) return "Ngày sinh không hợp lệ.";
+    if (!isValidDob(d, m, y)) return t("partner.register.dobInvalid");
     const age = ageFromDob(d, m, y);
-    if (age < 18) return "Đăng ký đối tác yêu cầu từ đủ 18 tuổi.";
-    if (age > 80) return "Vui lòng kiểm tra lại năm sinh.";
-    if (!expertiseId) return "Chọn hạng mục.";
+    if (age < 18) return t("partner.register.ageMin");
+    if (age > 80) return t("partner.register.ageCheck");
+    if (!expertiseId) return t("partner.register.needExpertise");
     const years = parseUnsignedInt(expYears);
     const months = parseUnsignedInt(expMonths);
-    if (months > 11) return "Kinh nghiệm theo tháng tối đa 11 (phần còn lại ghi vào năm).";
+    if (months > 11) return t("partner.register.expMonthsMax");
     return null;
   };
 
   const onSubmit = async () => {
     const err = validationError();
     if (err) {
-      Alert.alert("Thiếu thông tin", err);
+      Alert.alert(t("partner.register.missingTitle"), err);
       return;
     }
-    if (!portraitUri || !idCardUri || !expertiseId) return;
+    if (!portraitUri || !expertiseId) return;
 
     setBusy(true);
     try {
-      const portraitUrl = await uploadPartnerRegistrationAsset(uid, portraitUri, "portrait");
-      const idCardUrl = await uploadPartnerRegistrationAsset(uid, idCardUri, "id_card");
+      const portraitUrl = await uploadPartnerRegistrationAsset(uid, portraitUri, portraitMime);
 
       const d = parseUnsignedInt(birthDay);
       const m = parseUnsignedInt(birthMonth);
@@ -177,9 +249,7 @@ export default function PartnerRegistrationScreen() {
       await submitPartnerApplication({
         userId: uid,
         portraitUrl,
-        idCardUrl,
-        fullName: fullName.trim(),
-        citizenId: citizenId.replace(/\D/g, ""),
+        fullName: sanitizePersonNameInput(fullNameField.getValue()).trim(),
         birthDay: d,
         birthMonth: m,
         birthYear: y,
@@ -191,13 +261,11 @@ export default function PartnerRegistrationScreen() {
       });
       await refreshUser();
 
-      Alert.alert(
-        "Đã gửi hồ sơ",
-        "CastNow đã nhận hồ sơ đối tác của bạn. Chúng tôi sẽ xem xét và phản hồi trong ứng dụng.",
-        [{ text: "Đóng", onPress: () => navigation.goBack() }],
-      );
+      Alert.alert(t("partner.register.successTitle"), t("partner.register.successMsg"), [
+        { text: t("common.close"), onPress: leaveRegistration },
+      ]);
     } catch (e) {
-      Alert.alert("Chưa gửi được", formatErrorMessage(e));
+      Alert.alert(t("partner.register.failTitle"), formatErrorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -207,18 +275,18 @@ export default function PartnerRegistrationScreen() {
     return (
       <View style={styles.safe}>
         <View style={styles.headerRow}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.headerIconBtn}>
+          <Pressable onPress={leaveRegistration} hitSlop={12} style={styles.headerIconBtn}>
             <Ionicons name="chevron-back" size={26} color={C.text} />
           </Pressable>
-          <Text style={styles.headerTitle}>Đăng ký đối tác</Text>
+          <Text style={styles.headerTitle}>{t("partner.register.title")}</Text>
           <View style={styles.headerIconBtn} />
         </View>
         <View style={styles.emptyWrap}>
           <MaterialCommunityIcons name="account-lock-outline" size={56} color={C.muted} />
-          <Text style={styles.emptyTitle}>Cần đăng nhập</Text>
-          <Text style={styles.emptySub}>Đăng nhập CastNow để gửi hồ sơ đăng ký làm đối tác (mẫu ảnh hoặc nhiếp ảnh gia).</Text>
-          <Pressable style={styles.emptyBtn} onPress={() => navigation.goBack()}>
-            <Text style={styles.emptyBtnText}>Quay lại</Text>
+          <Text style={styles.emptyTitle}>{t("partner.register.needLogin")}</Text>
+          <Text style={styles.emptySub}>{t("partner.register.needLoginSub")}</Text>
+          <Pressable style={styles.emptyBtn} onPress={leaveRegistration}>
+            <Text style={styles.emptyBtnText}>{t("partner.register.back")}</Text>
           </Pressable>
         </View>
       </View>
@@ -245,20 +313,18 @@ export default function PartnerRegistrationScreen() {
             end={{ x: 1, y: 1 }}
             style={[styles.heroGrad, { paddingTop: insets.top + 6 }]}
           >
-            <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.heroBack}>
+            <Pressable onPress={leaveRegistration} hitSlop={12} style={styles.heroBack}>
               <Ionicons name="chevron-back" size={26} color="#FFF" />
             </Pressable>
             <View style={styles.heroIconWrap}>
               <MaterialCommunityIcons name="camera-account" size={32} color="#FFF" />
             </View>
-            <Text style={styles.heroTitle}>Đăng ký làm đối tác</Text>
-            <Text style={styles.heroSub}>
-              Chọn vai trò mẫu ảnh hoặc nhiếp ảnh gia — gửi hồ sơ để CastNow xét duyệt, sau đó bạn có thể nhận casting / booking trong ứng dụng.
-            </Text>
+            <Text style={styles.heroTitle}>{t("partner.register.heroTitle")}</Text>
+            <Text style={styles.heroSub}>{t("partner.register.heroSub")}</Text>
           </LinearGradient>
 
           <View style={styles.body}>
-            <Text style={styles.sectionLabel}>Bạn đăng ký với vai trò</Text>
+            <Text style={styles.sectionLabel}>{t("partner.register.roleLabel")}</Text>
             <View style={styles.roleToggle}>
               <Pressable
                 onPress={() => setRegistrationKind("model")}
@@ -269,7 +335,9 @@ export default function PartnerRegistrationScreen() {
                   size={20}
                   color={registrationKind === "model" ? "#FFF" : C.primary}
                 />
-                <Text style={[styles.rolePillTxt, registrationKind === "model" && styles.rolePillTxtOn]}>Mẫu ảnh</Text>
+                <Text style={[styles.rolePillTxt, registrationKind === "model" && styles.rolePillTxtOn]}>
+                  {t("partner.register.model")}
+                </Text>
               </Pressable>
               <Pressable
                 onPress={() => setRegistrationKind("photographer")}
@@ -281,79 +349,47 @@ export default function PartnerRegistrationScreen() {
                   color={registrationKind === "photographer" ? "#FFF" : C.primary}
                 />
                 <Text style={[styles.rolePillTxt, registrationKind === "photographer" && styles.rolePillTxtOn]}>
-                  Nhiếp ảnh gia
+                  {t("partner.register.photographer")}
                 </Text>
               </Pressable>
             </View>
             <Text style={styles.hintMuted}>
-              {registrationKind === "model"
-                ? "Đăng nhận casting và lịch chụp trong vai trò mẫu."
-                : "Đăng nhận đơn chụp và chào giá casting trong vai trò nhiếp ảnh gia."}
+              {registrationKind === "model" ? t("partner.register.modelHint") : t("partner.register.photographerHint")}
             </Text>
 
-            <Text style={styles.sectionLabel}>Ảnh minh chứng</Text>
-            <View style={styles.photoRow}>
-              <Pressable style={styles.photoCard} onPress={() => void pickImage("portrait")}>
-                {portraitUri ? (
-                  <Image source={{ uri: portraitUri }} style={styles.photoImg} />
-                ) : (
-                  <View style={styles.photoPlaceholder}>
-                    <Ionicons name="person-outline" size={36} color={C.primary} />
-                    <Text style={styles.photoCap}>Chân dung</Text>
-                  </View>
-                )}
-              </Pressable>
-              <Pressable style={styles.photoCard} onPress={() => void pickImage("id_card")}>
-                {idCardUri ? (
-                  <Image source={{ uri: idCardUri }} style={styles.photoImg} />
-                ) : (
-                  <View style={styles.photoPlaceholder}>
-                    <MaterialCommunityIcons
-                      name={
-                        registrationKind === "photographer"
-                          ? "file-document-multiple-outline"
-                          : "card-outline"
-                      }
-                      size={36}
-                      color={C.primary}
-                    />
-                    <Text style={styles.photoCap}>
-                      {registrationKind === "photographer" ? "CCCD hoặc GPKD" : "Ảnh CCCD"}
-                    </Text>
-                  </View>
-                )}
-              </Pressable>
-            </View>
-            <Text style={styles.hint}>
-              {registrationKind === "photographer"
-                ? "Ảnh rõ thông tin. Cá nhân: CCCD như khách đăng ký; chủ studio: có thể dùng GPKD có mã định danh rõ đọc."
-                : "Ảnh rõ nét, không che khuất thông tin trên CCCD."}
-            </Text>
+            <Text style={styles.sectionLabel}>{t("partner.register.portraitSection")}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("partner.register.portraitPickA11y")}
+              style={styles.photoCardSingle}
+              onPress={openPortraitPicker}
+            >
+              {portraitUri ? (
+                <Image source={{ uri: portraitUri }} style={styles.photoImg} />
+              ) : (
+                <View style={styles.photoPlaceholder}>
+                  <Ionicons name="person-outline" size={40} color={C.primary} />
+                  <Text style={styles.photoCap}>{t("partner.register.portraitPick")}</Text>
+                </View>
+              )}
+            </Pressable>
+            <Text style={styles.hint}>{t("partner.register.portraitHint")}</Text>
 
             <View style={styles.card}>
-              <FieldLabel first>Họ và tên</FieldLabel>
-              <TextInput
-                value={fullName}
-                onChangeText={setFullName}
-                placeholder="Đúng như trên CCCD"
+              <FieldLabel first>{t("partner.register.fullName")}</FieldLabel>
+              <ImeSafeTextInput
+                ref={fullNameField.inputRef}
+                {...fullNameField.imeProps}
+                {...authNameFieldProps()}
+                placeholder={t("partner.register.fullNamePlaceholder")}
                 placeholderTextColor={C.muted}
                 style={styles.input}
               />
 
-              <FieldLabel>Căn cước công dân</FieldLabel>
-              <TextInput
-                value={citizenId}
-                onChangeText={(t) => setCitizenId(onlyDigits(t, 12))}
-                placeholder="12 số (hoặc 9 số CMND cũ)"
-                placeholderTextColor={C.muted}
-                keyboardType="number-pad"
-                style={styles.input}
-              />
-
-              <FieldLabel>Ngày sinh</FieldLabel>
+              <FieldLabel>{t("partner.register.dob")}</FieldLabel>
               <View style={styles.dobRow}>
                 <View style={styles.dobChip}>
-                  <Text style={styles.dobLbl}>Ngày</Text>
+                  <Text style={styles.dobLbl}>{t("partner.register.day")}</Text>
                   <TextInput
                     value={birthDay}
                     onChangeText={(t) => setBirthDay(onlyDigits(t, 2))}
@@ -365,7 +401,7 @@ export default function PartnerRegistrationScreen() {
                   />
                 </View>
                 <View style={styles.dobChip}>
-                  <Text style={styles.dobLbl}>Tháng</Text>
+                  <Text style={styles.dobLbl}>{t("partner.register.month")}</Text>
                   <TextInput
                     value={birthMonth}
                     onChangeText={(t) => setBirthMonth(onlyDigits(t, 2))}
@@ -377,7 +413,7 @@ export default function PartnerRegistrationScreen() {
                   />
                 </View>
                 <View style={[styles.dobChip, styles.dobChipWide]}>
-                  <Text style={styles.dobLbl}>Năm</Text>
+                  <Text style={styles.dobLbl}>{t("partner.register.year")}</Text>
                   <TextInput
                     value={birthYear}
                     onChangeText={(t) => setBirthYear(onlyDigits(t, 4))}
@@ -390,20 +426,20 @@ export default function PartnerRegistrationScreen() {
                 </View>
               </View>
 
-              <FieldLabel>Hạng mục chủ đạo</FieldLabel>
+              <FieldLabel>{t("partner.register.expertise")}</FieldLabel>
               <Pressable style={styles.selectRow} onPress={() => setExpertiseOpen(true)}>
                 <Text style={[styles.selectTxt, !expertiseTitle && styles.selectPh]}>
-                  {expertiseTitle || "Chọn hạng mục"}
+                  {expertiseTitle || t("partner.register.expertisePick")}
                 </Text>
                 <Ionicons name="chevron-down" size={20} color={C.muted} />
               </Pressable>
 
               <FieldLabel>
-                {registrationKind === "model" ? "Kinh nghiệm mẫu ảnh" : "Kinh nghiệm chụp"}
+                {registrationKind === "model" ? t("partner.register.expModel") : t("partner.register.expPhoto")}
               </FieldLabel>
               <View style={styles.expRow}>
                 <View style={styles.expCol}>
-                  <Text style={styles.expHint}>Năm</Text>
+                  <Text style={styles.expHint}>{t("partner.register.expYears")}</Text>
                   <TextInput
                     value={expYears}
                     onChangeText={(t) => setExpYears(onlyDigits(t, 2))}
@@ -414,7 +450,7 @@ export default function PartnerRegistrationScreen() {
                   />
                 </View>
                 <View style={styles.expCol}>
-                  <Text style={styles.expHint}>Tháng (0–11)</Text>
+                  <Text style={styles.expHint}>{t("partner.register.expMonths")}</Text>
                   <TextInput
                     value={expMonths}
                     onChangeText={(t) => setExpMonths(onlyDigits(t, 2))}
@@ -439,7 +475,11 @@ export default function PartnerRegistrationScreen() {
                   end={{ x: 1, y: 1 }}
                   style={styles.cta}
                 >
-                  {busy ? <ActivityIndicator color="#FFF" /> : <Text style={styles.ctaTxt}>Gửi hồ sơ đối tác</Text>}
+                  {busy ? (
+                    <ActivityIndicator color="#FFF" />
+                  ) : (
+                    <Text style={styles.ctaTxt}>{t("partner.register.submit")}</Text>
+                  )}
                 </LinearGradient>
               </Pressable>
             </View>
@@ -450,7 +490,7 @@ export default function PartnerRegistrationScreen() {
           <Pressable style={styles.modalOverlay} onPress={() => setExpertiseOpen(false)}>
             <Pressable style={styles.modalSheet} onPress={(e) => e.stopPropagation()}>
               <View style={styles.modalGrab} />
-              <Text style={styles.modalTitle}>Chọn hạng mục buổi chụp</Text>
+              <Text style={styles.modalTitle}>{t("partner.register.expertiseModalTitle")}</Text>
               <ScrollView style={styles.modalList} keyboardShouldPersistTaps="handled">
                 {CASTNOW_MODEL_EXPERTISE_OPTIONS.map((s) => (
                   <Pressable
@@ -462,7 +502,9 @@ export default function PartnerRegistrationScreen() {
                     }}
                   >
                     <MaterialCommunityIcons name={s.icon} size={22} color={expertiseId === s.id ? C.primary : C.text} />
-                    <Text style={[styles.modalRowTxt, expertiseId === s.id && styles.modalRowTxtOn]}>{s.title}</Text>
+                    <Text style={[styles.modalRowTxt, expertiseId === s.id && styles.modalRowTxtOn]}>
+                      {castnowServiceDisplayTitle(s, locale)}
+                    </Text>
                     {expertiseId === s.id ? <Ionicons name="checkmark-circle" size={22} color={C.primary} /> : null}
                   </Pressable>
                 ))}
@@ -544,10 +586,11 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.6,
   },
-  photoRow: { flexDirection: "row", gap: 12 },
-  photoCard: {
-    flex: 1,
-    height: 168,
+  photoCardSingle: {
+    height: 200,
+    maxWidth: 220,
+    alignSelf: "center",
+    width: "100%",
     borderRadius: 16,
     overflow: "hidden",
     backgroundColor: C.card,

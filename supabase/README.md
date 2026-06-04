@@ -31,7 +31,7 @@ Trong Dashboard → **SQL** → New query: chạy **lần lượt từng file** 
 | 9      | `009_payos_topup.sql`                      | PayOS / nạp ví (nếu dùng)                                                              |
 | 10     | `010_pgcrypto_search_path_phone_auth.sql`  | Đồng bộ RPC phone với `crypt()` an toàn                                                |
 | 11     | `011_partner_applications.sql`             | Đơn đăng ký partner                                                                    |
-| 12     | `012_customer_tasker_links_promotions.sql` | Liên kết khách–thợ + promotions                                                        |
+| 12     | `012_customer_tasker_links_promotions.sql` | Liên kết khách–đối tác + promotions                                                        |
 | 13     | `013_ensure_phone_auth_rpc.sql`            | *An toàn chạy lại* — đảm bảo RPC phone + `NOTIFY pgrst`                                |
 | 14     | `014_ensure_handle_new_user_trigger.sql`   | *An toàn chạy lại* — trigger Auth → `profiles` + ví (cho fallback Auth trong app)      |
 | 15     | `015_postgrest_reload_schema.sql`          | **Sau khi cập nhật RPC:** GRANT lại + `NOTIFY pgrst` để API nhận hàm mới               |
@@ -107,7 +107,7 @@ supabase db reset
 RLS đã bật cho toàn bộ bảng nghiệp vụ.
 
 - User chỉ đọc/sửa dữ liệu của chính mình ở các bảng cá nhân (ví, giao dịch, địa chỉ,...)
-- Booking/chat chỉ truy cập khi là participant (khách hoặc thợ liên quan)
+- Booking/chat chỉ truy cập khi là participant (khách hoặc đối tác liên quan)
 - Community cho phép đọc toàn bộ (authenticated), nhưng chỉ sửa/xóa nội dung do chính user tạo
 
 ## 7) Gợi ý production tiếp theo

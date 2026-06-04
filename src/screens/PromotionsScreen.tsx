@@ -15,6 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { isSupabaseConfigured } from "../lib/supabase";
 import { listActivePromotions, type AppPromotionRow } from "../lib/supabaseService";
+import { useLocale } from "../contexts/LocaleContext";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
 
 const C = {
@@ -26,19 +27,8 @@ const C = {
   line: "#E5E5EA",
 };
 
-const LOCAL_FALLBACK: AppPromotionRow[] = [
-  {
-    id: "local-1",
-    title: "Ưu đãi CastNow",
-    description: "Kết nối Supabase và chạy migration để tải ưu đãi từ máy chủ.",
-    promoKind: "deal",
-    discountLabel: "Mới",
-    sortOrder: 0,
-  },
-];
-
-function formatValidUntil(iso: string | undefined): string {
-  if (!iso) return "Không giới hạn";
+function formatValidUntil(iso: string | undefined, unlimitedLabel: string): string {
+  if (!iso) return unlimitedLabel;
   try {
     const d = new Date(iso);
     return d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -48,6 +38,17 @@ function formatValidUntil(iso: string | undefined): string {
 }
 
 export default function PromotionsScreen() {
+  const { t } = useLocale();
+  const localFallback: AppPromotionRow[] = [
+    {
+      id: "local-1",
+      title: t("misc.promotionsFallbackTitle"),
+      description: t("misc.promotionsFallbackDesc"),
+      promoKind: "deal",
+      discountLabel: "New",
+      sortOrder: 0,
+    },
+  ];
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const [rows, setRows] = useState<AppPromotionRow[]>([]);
@@ -55,20 +56,20 @@ export default function PromotionsScreen() {
 
   const load = useCallback(async () => {
     if (!isSupabaseConfigured) {
-      setRows(LOCAL_FALLBACK);
+      setRows(localFallback);
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
       const data = await listActivePromotions();
-      setRows(data.length ? data : LOCAL_FALLBACK);
+      setRows(data.length ? data : localFallback);
     } catch {
-      setRows(LOCAL_FALLBACK);
+      setRows(localFallback);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [localFallback]);
 
   useFocusEffect(
     useCallback(() => {
@@ -86,7 +87,7 @@ export default function PromotionsScreen() {
         <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={26} color={C.text} />
         </Pressable>
-        <Text style={styles.title}>Ưu đãi & mã giảm giá</Text>
+        <Text style={styles.title}>{t("misc.promotionsTitle")}</Text>
         <View style={styles.backBtn} />
       </View>
 
@@ -110,12 +111,14 @@ export default function PromotionsScreen() {
               </View>
               <Text style={styles.cardTitle}>{item.title}</Text>
               {item.description ? <Text style={styles.cardBody}>{item.description}</Text> : null}
-              <Text style={styles.valid}>Hiệu lực đến: {formatValidUntil(item.validUntil)}</Text>
+              <Text style={styles.valid}>Hiệu lực đến: {formatValidUntil(item.validUntil, t("misc.promotionsUnlimited"))}</Text>
               {item.code ? (
                 <Pressable
                   style={styles.codeRow}
                   onPress={() =>
-                    Alert.alert("Mã ưu đãi", item.code ?? "", [{ text: "Đóng" }], { cancelable: true })
+                    Alert.alert(t("misc.promotionsTitle"), item.code ?? "", [{ text: t("common.close") }], {
+                      cancelable: true,
+                    })
                   }
                 >
                   <Text style={styles.codeLabel}>Mã</Text>

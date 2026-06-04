@@ -92,6 +92,33 @@ if (rev !== 0) {
   process.exit(1);
 }
 
+/** Dev client package — phải đã cài (Gradle) trước khi Metro mở Android; trùng app.json android.package */
+const ANDROID_DEV_PACKAGE = "com.castnow";
+const pmCheck = spawnSync(adb, ["shell", "pm", "path", ANDROID_DEV_PACKAGE], {
+  encoding: "utf8",
+});
+const devClientInstalled =
+  pmCheck.status === 0 && typeof pmCheck.stdout === "string" && pmCheck.stdout.includes("package:");
+if (!devClientInstalled) {
+  console.error(
+    "\n" +
+      "══════════════════════════════════════════════════════════════════════\n" +
+      "  CastNow: chưa có development build trên thiết bị / emulator\n" +
+      "  (package: " +
+      ANDROID_DEV_PACKAGE +
+      ")\n" +
+      "══════════════════════════════════════════════════════════════════════\n\n" +
+      "  Cài app native một lần (build Gradle), rồi chạy lại lệnh Metro này:\n\n" +
+      "    npm run android\n\n" +
+      "  Nếu macOS báo thiếu Java Runtime, dùng JDK kèm Android Studio:\n\n" +
+      "    npm run android:studio\n\n" +
+      "  Sau khi cài xong, mở lại Metro (npm run start:devclient:android) rồi bấm a hoặc mở app CastNow.\n" +
+      "  Chi tiết: README.md → Development build (Mapbox…)\n" +
+      "  Expo: https://docs.expo.dev/development/build/\n\n",
+  );
+  process.exit(1);
+}
+
 const wantClear = process.argv.includes("--clear");
 const useTunnel = process.argv.includes("--tunnel");
 const useLan = process.argv.includes("--lan");

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,40 +14,54 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
-import { loadPersistedBookingAddresses, pickDefaultAddressId } from "../../lib/bookingAddresses";
+import { ImeSafeTextInput } from "../../components/ImeSafeTextInput";
+import { LocationMapPreview } from "../../components/LocationMapPreview";
+import { loadPersistedBookingAddresses, deleteBookingAddress, saveBookingAddressChanges } from "../../lib/bookingAddresses";
 import { tryCurrentLocationAddress } from "../../lib/currentLocationAddress";
-import { composeBookingDetailsNote, marketplaceJobDisplayTitle, type BookingProviderType } from "../../lib/bookingTitles";
-import { useMarketplace } from "../../contexts/MarketplaceContext";
+import { marketplaceJobDisplayTitle, type BookingProviderType } from "../../lib/bookingTitles";
+import { parseBudgetVndInput, formatBudgetVndInput, parseBookingScheduleToParts } from "../../lib/jobPublicCode";
+import { isValidPersonName, isValidPlaceLabel } from "../../lib/personName";
+import { isSupabaseConfigured } from "../../lib/supabase";
+import { useLocale } from "../../contexts/LocaleContext";
+import { getServiceTitle } from "../../i18n/services";
 import { useUser } from "../../contexts/UserContext";
-import { estimateBudgetFromServicePriceFrom, services } from "../../data/bookingMock";
+import { useMarketplace } from "../../contexts/MarketplaceContext";
+import { services } from "../../data/bookingMock";
+import type { JobPostDraft } from "../../types/jobPostDraft";
 import type { AddressItem } from "../../types/bookingAddress";
 import { BookingStackParamList } from "../../navigation/BookingStack";
 import { bookingShadow, bookingTheme } from "../../theme/bookingTheme";
 
 type Props = NativeStackScreenProps<BookingStackParamList, "AddressSelect">;
 
-const hourOptions = ["05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18"];
-const minuteOptions = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
+/** Giờ 00–23 (24 giờ). */
+const hourOptions = Array.from({ length: 24 }, (_, i) => pad2(i));
+/** Phút 00–59 (đủ 60 phút trong giờ; chuẩn HH:mm). */
+const minuteOptions = Array.from({ length: 60 }, (_, i) => pad2(i));
+
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
 function initialScheduleParts() {
   const now = new Date();
-  const roundedMinute = Math.min(55, Math.round(now.getMinutes() / 5) * 5);
   return {
     day: pad2(now.getDate()),
     month: pad2(now.getMonth() + 1),
     year: String(now.getFullYear()),
     hour: pad2(now.getHours()),
-    minute: pad2(roundedMinute),
+    minute: pad2(now.getMinutes()),
   };
 }
 
 const initSchedule = initialScheduleParts();
 const dayOptions = Array.from({ length: 31 }, (_, index) => String(index + 1).padStart(2, "0"));
 const monthOptions = Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, "0"));
-const yearOptions = [initSchedule.year, String(Number(initSchedule.year) + 1), String(Number(initSchedule.year) + 2)];
+function buildYearOptions(): string[] {
+  const y = new Date().getFullYear();
+  return Array.from({ length: 11 }, (_, i) => String(y - 5 + i));
+}
+const yearOptions = buildYearOptions();
 const WHEEL_ITEM_HEIGHT = 38;
 const WHEEL_GAP = 8;
 const WHEEL_STEP = WHEEL_ITEM_HEIGHT + WHEEL_GAP;
@@ -55,14 +69,20 @@ const WHEEL_PADDING_VERTICAL = 66;
 
 export function AddressSelectScreen({ navigation, route }: Props) {
   const selectedService = route.params?.selectedService;
-  const { createJobPost } = useMarketplace();
+  const editJobId = route.params?.editJobId?.trim();
+  const { jobs, refreshMarketplaceRemote } = useMarketplace();
   const { user } = useUser();
+  const { t, locale } = useLocale();
+  const localizedServiceTitle = selectedService
+    ? getServiceTitle(locale, selectedService.id, selectedService.title)
+    : null;
   const dayScrollRef = useRef<ScrollView | null>(null);
   const monthScrollRef = useRef<ScrollView | null>(null);
   const yearScrollRef = useRef<ScrollView | null>(null);
   const hourScrollRef = useRef<ScrollView | null>(null);
   const minuteScrollRef = useRef<ScrollView | null>(null);
   const handledAddressIdRef = useRef<string | null>(null);
+  const editRemoteRefreshAttempted = useRef(false);
   const [addressList, setAddressList] = useState<AddressItem[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState("");
   const [addressesLoading, setAddressesLoading] = useState(true);
@@ -80,14 +100,25 @@ export function AddressSelectScreen({ navigation, route }: Props) {
   const [tempMinute, setTempMinute] = useState(initSchedule.minute);
   const [isTimePickerVisible, setIsTimePickerVisible] = useState(false);
   const [providerKind, setProviderKind] = useState<BookingProviderType>("model");
-  const [modelCount, setModelCount] = useState("");
-  const [modelGender, setModelGender] = useState("");
-  const [modelLook, setModelLook] = useState("");
-  const [photoStyle, setPhotoStyle] = useState("");
-  const [needsRetouch, setNeedsRetouch] = useState("");
-  const [locationPref, setLocationPref] = useState("");
-  const [gearNeeds, setGearNeeds] = useState("");
-  const [extraRequest, setExtraRequest] = useState("");
+  const [budgetInput, setBudgetInput] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState({
+    label: "",
+    detail: "",
+    contactName: "",
+    phone: "",
+    note: "",
+  });
+  const [editSaving, setEditSaving] = useState(false);
+  const [extraReqRemountToken, setExtraReqRemountToken] = useState("");
+  const [extraReqInitial, setExtraReqInitial] = useState("");
+  const editPrefilledRef = useRef<string | null>(null);
+  const extraLive = useRef("");
+  const extraRequirementsStyle = useMemo(() => [styles.input, styles.textArea], []);
+  const onExtraRequirementsTyping = useCallback((text: string) => {
+    extraLive.current = text;
+  }, []);
+  const parsedBudget = useMemo(() => parseBudgetVndInput(budgetInput), [budgetInput]);
   const selectedAddress = useMemo(
     () => addressList.find((item) => item.id === selectedAddressId),
     [addressList, selectedAddressId]
@@ -98,7 +129,8 @@ export function AddressSelectScreen({ navigation, route }: Props) {
     selectedMonth.length > 0 &&
     selectedYear.length > 0 &&
     selectedHour.length > 0 &&
-    selectedMinute.length > 0;
+    selectedMinute.length > 0 &&
+    parsedBudget != null;
 
   const openDatePicker = () => {
     setTempDay(selectedDay);
@@ -159,30 +191,37 @@ export function AddressSelectScreen({ navigation, route }: Props) {
 
     (async () => {
       setAddressesLoading(true);
-      const persisted = await loadPersistedBookingAddresses(user?.authUid);
-      if (cancelled) return;
+      try {
+        const persisted = await loadPersistedBookingAddresses(user?.authUid);
+        if (cancelled) return;
 
-      if (persisted.length > 0) {
-        setAddressList(persisted);
-        setSelectedAddressId(pickDefaultAddressId(persisted));
-        setAddressesLoading(false);
-        return;
+        if (persisted.length > 0) {
+          setAddressList(persisted);
+          setSelectedAddressId("");
+          return;
+        }
+
+        const geo = await tryCurrentLocationAddress({
+          contactName: user?.displayName,
+          phone: user?.phoneNumber,
+        });
+        if (cancelled) return;
+
+        if (geo) {
+          setAddressList([geo]);
+          setSelectedAddressId(geo.id);
+        } else {
+          setAddressList([]);
+          setSelectedAddressId("");
+        }
+      } catch {
+        if (!cancelled) {
+          setAddressList([]);
+          setSelectedAddressId("");
+        }
+      } finally {
+        if (!cancelled) setAddressesLoading(false);
       }
-
-      const geo = await tryCurrentLocationAddress({
-        contactName: user?.displayName,
-        phone: user?.phoneNumber,
-      });
-      if (cancelled) return;
-
-      if (geo) {
-        setAddressList([geo]);
-        setSelectedAddressId(geo.id);
-      } else {
-        setAddressList([]);
-        setSelectedAddressId("");
-      }
-      setAddressesLoading(false);
     })();
 
     return () => {
@@ -208,6 +247,75 @@ export function AddressSelectScreen({ navigation, route }: Props) {
     setSelectedAddressId(newAddress.id);
   }, [route.params?.newAddress]);
 
+  useEffect(() => {
+    if (!editJobId) {
+      editPrefilledRef.current = null;
+      editRemoteRefreshAttempted.current = false;
+      return;
+    }
+    if (addressesLoading) return;
+    const job = jobs.find((j) => j.id === editJobId);
+    if (!job) {
+      /** Tránh báo nhầm khi `jobs` chưa hydrate / snapshot chưa về (mảng rỗng tạm thời). */
+      if (isSupabaseConfigured && !editRemoteRefreshAttempted.current && jobs.length === 0) {
+        editRemoteRefreshAttempted.current = true;
+        void refreshMarketplaceRemote();
+        return;
+      }
+      Alert.alert(t("activity.editJobMissingTitle"), t("activity.editJobMissingBody"), [
+        { text: t("common.ok"), onPress: () => navigation.goBack() },
+      ]);
+      return;
+    }
+    if (job.status !== "open") {
+      Alert.alert(t("activity.editUnavailableTitle"), t("activity.editUnavailableBody"), [
+        { text: t("common.ok"), onPress: () => navigation.goBack() },
+      ]);
+      return;
+    }
+    if (editPrefilledRef.current === editJobId) return;
+    editPrefilledRef.current = editJobId;
+
+    const parts = parseBookingScheduleToParts(job.schedule);
+    if (parts) {
+      setSelectedDay(parts.day);
+      setSelectedMonth(parts.month);
+      setSelectedYear(parts.year);
+      setSelectedHour(parts.hour);
+      setSelectedMinute(parts.minute);
+    }
+
+    setProviderKind(job.providerType ?? "model");
+    setBudgetInput(
+      job.budgetTotal != null && job.budgetTotal > 0 ? formatBudgetVndInput(job.budgetTotal) : "",
+    );
+
+    const synId = `edit-job-${job.id}`;
+    const rawPhone = (job.customerPhone ?? "").replace(/\D/g, "");
+    const phoneNorm =
+      rawPhone.length >= 10 && rawPhone.startsWith("84")
+        ? `0${rawPhone.slice(2)}`
+        : (job.customerPhone ?? "").trim() || "";
+    const syn: AddressItem = {
+      id: synId,
+      label: job.addressLabel,
+      detail: job.addressDetail,
+      lat: job.lat,
+      lng: job.lng,
+      contactName: job.customerName,
+      phone: phoneNorm,
+    };
+    setAddressList((current) => {
+      const rest = current.filter((a) => !a.id.startsWith("edit-job-"));
+      return [syn, ...rest];
+    });
+    setSelectedAddressId(synId);
+    const note = (job.note ?? "").trim();
+    setExtraReqInitial(note);
+    setExtraReqRemountToken(editJobId);
+    extraLive.current = note;
+  }, [editJobId, addressesLoading, jobs, navigation, refreshMarketplaceRemote, t]);
+
   const handleUseCurrentLocation = async () => {
     setLocationLoading(true);
     try {
@@ -216,10 +324,7 @@ export function AddressSelectScreen({ navigation, route }: Props) {
         phone: user?.phoneNumber,
       });
       if (!geo) {
-        Alert.alert(
-          "Không lấy được vị trí",
-          "Hãy bật định vị cho CastNow trong Cài đặt thiết bị, hoặc thêm địa chỉ thủ công.",
-        );
+        Alert.alert(t("booking.locationDeniedTitle"), t("booking.locationDenied"));
         return;
       }
       setAddressList((current) => {
@@ -232,31 +337,118 @@ export function AddressSelectScreen({ navigation, route }: Props) {
     }
   };
 
+  const phoneDigitsOk = (raw: string) => /^0\d{9,10}$/.test(raw.replace(/[^\d]/g, ""));
+
+  const beginEditAddress = useCallback((item: AddressItem) => {
+    setEditingId(item.id);
+    let p = (item.phone ?? "").replace(/\D/g, "");
+    if (p.startsWith("84") && p.length >= 10) p = `0${p.slice(2)}`;
+    setEditDraft({
+      label: item.label,
+      detail: item.detail,
+      contactName: item.contactName ?? "",
+      phone: p,
+      note: item.note ?? "",
+    });
+  }, []);
+
+  const commitEditAddress = useCallback(
+    async (prev: AddressItem) => {
+      if (
+        !isValidPlaceLabel(editDraft.label) ||
+        !isValidPersonName(editDraft.contactName) ||
+        editDraft.detail.trim().length < 8 ||
+        !phoneDigitsOk(editDraft.phone)
+      ) {
+        Alert.alert(t("booking.address.editInvalidTitle"), t("booking.address.editInvalidBody"));
+        return;
+      }
+      setEditSaving(true);
+      try {
+        const next: AddressItem = {
+          ...prev,
+          label: editDraft.label.trim(),
+          detail: editDraft.detail.trim(),
+          contactName: editDraft.contactName.trim(),
+          phone: editDraft.phone.trim(),
+          note: editDraft.note.trim() || undefined,
+        };
+        const { address: saved, remoteSynced } = await saveBookingAddressChanges(user?.authUid, prev, next);
+        setAddressList((list) => {
+          if (prev.fromCurrentLocation && saved.id !== prev.id) {
+            return [...list.filter((a) => a.id !== prev.id), saved];
+          }
+          return list.map((a) => (a.id === prev.id ? saved : a));
+        });
+        setSelectedAddressId((cur) =>
+          cur === prev.id && (saved.id !== prev.id || prev.fromCurrentLocation) ? saved.id : cur,
+        );
+        setEditingId(null);
+        if (!remoteSynced && user?.authUid) {
+          Alert.alert(t("booking.address.savePartialTitle"), t("booking.address.savePartialBody"));
+        }
+      } catch {
+        Alert.alert(t("booking.address.saveErrorTitle"), t("booking.address.saveErrorBody"));
+      } finally {
+        setEditSaving(false);
+      }
+    },
+    [editDraft, t, user?.authUid],
+  );
+
+  const confirmDeleteAddress = useCallback(
+    (item: AddressItem) => {
+      Alert.alert(t("booking.address.deleteAddressConfirmTitle"), t("booking.address.deleteAddressConfirmBody"), [
+        { text: t("common.cancel"), style: "cancel" },
+        {
+          text: t("booking.address.deleteAddressConfirmBtn"),
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              try {
+                await deleteBookingAddress(user?.authUid, item);
+                setAddressList((list) => list.filter((a) => a.id !== item.id));
+                setSelectedAddressId((cur) => (cur === item.id ? "" : cur));
+                setEditingId((cur) => (cur === item.id ? null : cur));
+              } catch {
+                Alert.alert(t("booking.address.saveErrorTitle"), t("booking.address.saveErrorBody"));
+              }
+            })();
+          },
+        },
+      ]);
+    },
+    [t, user?.authUid],
+  );
+
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top"]}>
+    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
           <Pressable style={styles.backBtn} onPress={() => navigation.goBack()}>
             <Ionicons name="chevron-back" size={22} color={bookingTheme.colors.text} />
           </Pressable>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Địa chỉ và thời gian</Text>
+            <Text style={styles.title}>
+              {editJobId ? t("booking.editScreenTitle") : t("booking.screenTitle")}
+            </Text>
           </View>
         </View>
 
         <View style={styles.providerSection}>
-          <Text style={styles.providerPrompt}>Bạn muốn đặt</Text>
+          <Text style={styles.providerPrompt}>{t("booking.providerPrompt")}</Text>
           <View style={styles.providerToggle}>
             <Pressable
               onPress={() => setProviderKind("model")}
               style={[styles.providerPill, providerKind === "model" && styles.providerPillActive]}
             >
               <Text style={[styles.providerPillTxt, providerKind === "model" && styles.providerPillTxtActive]}>
-                Mẫu ảnh
+                {t("booking.providerModel")}
               </Text>
             </Pressable>
             <Pressable
@@ -264,7 +456,7 @@ export function AddressSelectScreen({ navigation, route }: Props) {
               style={[styles.providerPill, providerKind === "photographer" && styles.providerPillActive]}
             >
               <Text style={[styles.providerPillTxt, providerKind === "photographer" && styles.providerPillTxtActive]}>
-                Nhiếp ảnh gia
+                {t("booking.providerPhotographer")}
               </Text>
             </Pressable>
           </View>
@@ -272,65 +464,172 @@ export function AddressSelectScreen({ navigation, route }: Props) {
 
         {selectedService ? (
           <View style={[styles.selectedServiceCard, styles.selectedServiceAboveBlock]}>
-            <Text style={styles.selectedServiceLabel}>Hạng mục đã chọn</Text>
-            <Text style={styles.selectedServiceTitle}>{selectedService.title}</Text>
+            <Text style={styles.selectedServiceLabel}>{t("booking.selectedCategory")}</Text>
+            <Text style={styles.selectedServiceTitle}>{localizedServiceTitle}</Text>
           </View>
         ) : null}
 
-        <Text style={styles.blockTitle}>Địa điểm đã lưu</Text>
+        <Text style={styles.blockTitle}>{t("booking.savedPlaces")}</Text>
 
         {addressesLoading ? (
           <View style={styles.loadingRow}>
             <ActivityIndicator color={bookingTheme.colors.primary} />
-            <Text style={styles.loadingText}>Đang tải địa chỉ...</Text>
+            <Text style={styles.loadingText}>{t("booking.loadingAddresses")}</Text>
           </View>
         ) : null}
 
         {!addressesLoading && addressList.length === 0 ? (
           <View style={styles.emptyAddressCard}>
-            <Text style={styles.emptyAddressTitle}>Chưa có địa chỉ</Text>
-            <Text style={styles.emptyAddressBody}>
-              Thêm địa chỉ mới hoặc chọn «Dùng vị trí hiện tại» bên dưới.
-            </Text>
+            <Text style={styles.emptyAddressTitle}>{t("booking.noAddressTitle")}</Text>
+            <Text style={styles.emptyAddressBody}>{t("booking.noAddressBody")}</Text>
           </View>
         ) : null}
 
-        {addressList.map((item) => (
-          <Pressable
-            key={item.id}
-            style={[styles.addressCard, selectedAddressId === item.id && styles.addressCardActive]}
-            onPress={() => setSelectedAddressId(item.id)}
-          >
-            <View style={styles.addressRow}>
-              <View
-                style={[
-                  styles.radioOuter,
-                  selectedAddressId === item.id && styles.radioOuterActive,
-                ]}
-              >
-                {selectedAddressId === item.id ? <View style={styles.radioInner} /> : null}
-              </View>
+        {addressList.map((item) => {
+          const isEditing = editingId === item.id;
+          return (
+            <View
+              key={item.id}
+              style={[styles.addressCard, selectedAddressId === item.id && styles.addressCardActive]}
+            >
+              {!isEditing ? (
+                <Pressable
+                  style={styles.addressEditBtn}
+                  onPress={() => beginEditAddress(item)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("booking.address.editA11y")}
+                >
+                  <Ionicons name="create-outline" size={22} color={bookingTheme.colors.primary} />
+                </Pressable>
+              ) : null}
 
-              <View style={{ flex: 1 }}>
-                <View style={styles.labelRow}>
-                  <Text style={styles.addressLabel}>{item.label}</Text>
-                  {item.fromCurrentLocation ? (
-                    <View style={styles.geoBadge}>
-                      <Text style={styles.geoBadgeText}>GPS</Text>
+              <View style={styles.addressRow}>
+                <Pressable
+                  style={styles.radioHit}
+                  onPress={() => {
+                    setSelectedAddressId(item.id);
+                    setEditingId(null);
+                  }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: selectedAddressId === item.id }}
+                >
+                  <View
+                    style={[
+                      styles.radioOuter,
+                      selectedAddressId === item.id && styles.radioOuterActive,
+                    ]}
+                  >
+                    {selectedAddressId === item.id ? <View style={styles.radioInner} /> : null}
+                  </View>
+                </Pressable>
+
+                {isEditing ? (
+                  <View style={styles.addressEditCol}>
+                    <Text style={[styles.editFieldLabel, styles.editFieldLabelFirst]}>
+                      {t("booking.address.label")}
+                    </Text>
+                    <TextInput
+                      value={editDraft.label}
+                      onChangeText={(v) => setEditDraft((d) => ({ ...d, label: v }))}
+                      placeholder={t("booking.address.labelPlaceholder")}
+                      placeholderTextColor="#9CA3AF"
+                      style={styles.editInput}
+                    />
+                    <Text style={styles.editFieldLabel}>{t("booking.address.detail")}</Text>
+                    <TextInput
+                      value={editDraft.detail}
+                      onChangeText={(v) => setEditDraft((d) => ({ ...d, detail: v }))}
+                      placeholder={t("booking.address.detailPlaceholder")}
+                      placeholderTextColor="#9CA3AF"
+                      multiline
+                      style={[styles.editInput, styles.editInputArea]}
+                    />
+                    <Text style={styles.editFieldLabel}>{t("booking.address.contact")}</Text>
+                    <TextInput
+                      value={editDraft.contactName}
+                      onChangeText={(v) => setEditDraft((d) => ({ ...d, contactName: v }))}
+                      placeholder={t("booking.address.contactPlaceholder")}
+                      placeholderTextColor="#9CA3AF"
+                      style={styles.editInput}
+                    />
+                    <Text style={styles.editFieldLabel}>{t("booking.address.phone")}</Text>
+                    <TextInput
+                      value={editDraft.phone}
+                      onChangeText={(v) => setEditDraft((d) => ({ ...d, phone: v }))}
+                      placeholder={t("booking.address.phonePlaceholder")}
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="phone-pad"
+                      style={[
+                        styles.editInput,
+                        editDraft.phone.length > 0 && !phoneDigitsOk(editDraft.phone) && styles.editInputError,
+                      ]}
+                    />
+                    <Text style={styles.editFieldLabel}>{t("booking.address.note")}</Text>
+                    <TextInput
+                      value={editDraft.note}
+                      onChangeText={(v) => setEditDraft((d) => ({ ...d, note: v }))}
+                      placeholder={t("booking.address.notePlaceholder")}
+                      placeholderTextColor="#9CA3AF"
+                      multiline
+                      style={[styles.editInput, styles.editInputAreaSmall]}
+                    />
+
+                    <View style={styles.editActions}>
+                      <Pressable
+                        style={[styles.editSaveBtn, editSaving && styles.editSaveBtnDisabled]}
+                        disabled={editSaving}
+                        onPress={() => void commitEditAddress(item)}
+                      >
+                        {editSaving ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.editSaveBtnText}>{t("booking.address.saveEdited")}</Text>
+                        )}
+                      </Pressable>
+                      <Pressable style={styles.editDeleteBtn} onPress={() => confirmDeleteAddress(item)}>
+                        <Text style={styles.editDeleteBtnText}>{t("booking.address.deleteThisAddress")}</Text>
+                      </Pressable>
                     </View>
-                  ) : item.isDefault ? (
-                    <View style={styles.defaultBadge}>
-                      <Text style={styles.defaultBadgeText}>Mặc định</Text>
+                  </View>
+                ) : (
+                  <Pressable
+                    style={styles.addressTextHit}
+                    onPress={() => {
+                      setSelectedAddressId(item.id);
+                      setEditingId(null);
+                    }}
+                  >
+                    <View style={styles.labelRow}>
+                      <Text style={styles.addressLabel}>{item.label}</Text>
+                      {item.fromCurrentLocation ? (
+                        <View style={styles.geoBadge}>
+                          <Text style={styles.geoBadgeText}>GPS</Text>
+                        </View>
+                      ) : null}
                     </View>
-                  ) : null}
-                </View>
-                <Text style={styles.addressDetail}>
-                  {[item.contactName, item.detail, item.phone].filter(Boolean).join(" - ")}
-                </Text>
+                    <Text style={styles.addressDetail}>
+                      {[item.contactName, item.detail, item.phone].filter(Boolean).join(" - ")}
+                    </Text>
+                  </Pressable>
+                )}
               </View>
             </View>
-          </Pressable>
-        ))}
+          );
+        })}
+
+        {selectedAddress &&
+        typeof selectedAddress.lat === "number" &&
+        typeof selectedAddress.lng === "number" &&
+        Number.isFinite(selectedAddress.lat) &&
+        Number.isFinite(selectedAddress.lng) ? (
+          <View style={styles.mapSection}>
+            <Text style={styles.blockTitle}>{t("booking.mapPreviewTitle")}</Text>
+            <View style={styles.mapCard}>
+              <LocationMapPreview latitude={selectedAddress.lat} longitude={selectedAddress.lng} />
+            </View>
+          </View>
+        ) : null}
 
         <Pressable
           style={[styles.useLocationBtn, locationLoading && styles.useLocationBtnDisabled]}
@@ -342,17 +641,17 @@ export function AddressSelectScreen({ navigation, route }: Props) {
           ) : (
             <Ionicons name="locate-outline" size={18} color={bookingTheme.colors.primary} />
           )}
-          <Text style={styles.useLocationText}>Dùng vị trí hiện tại</Text>
+          <Text style={styles.useLocationText}>{t("booking.useCurrentLocation")}</Text>
         </Pressable>
 
         <Pressable style={styles.addAddressBtn} onPress={() => navigation.navigate("AddAddress")}>
           <Ionicons name="add" size={18} color={bookingTheme.colors.success} />
-          <Text style={styles.addAddressText}>Thêm địa chỉ mới</Text>
+          <Text style={styles.addAddressText}>{t("booking.addAddress")}</Text>
         </Pressable>
 
         <View style={[styles.optionCard, styles.timePickerCard, { marginTop: 22 }]}>
           <Pressable style={styles.timePickerField} onPress={openDatePicker}>
-            <Text style={styles.timePickerTitle}>Chọn ngày</Text>
+            <Text style={styles.timePickerTitle}>{t("booking.pickDate")}</Text>
 
             <View style={styles.dateValueWrap}>
               <Text style={styles.timeValueText}>{selectedDay}</Text>
@@ -366,7 +665,7 @@ export function AddressSelectScreen({ navigation, route }: Props) {
 
         <View style={[styles.optionCard, styles.timePickerCard, { marginTop: 16 }]}>
           <Pressable style={styles.timePickerField} onPress={openTimePicker}>
-            <Text style={styles.timePickerTitle}>Chọn giờ làm</Text>
+            <Text style={styles.timePickerTitle}>{t("booking.pickTime")}</Text>
 
             <View style={styles.timeValueWrap}>
               <Text style={styles.timeValueText}>{selectedHour}</Text>
@@ -377,136 +676,113 @@ export function AddressSelectScreen({ navigation, route }: Props) {
         </View>
 
         <View style={[styles.optionCard, { marginTop: 16 }]}>
-          <Text style={styles.cardTitle}>Yêu cầu thêm</Text>
-          {providerKind === "model" ? (
-            <>
-              <Text style={styles.fieldLabel}>Số lượng mẫu</Text>
-              <TextInput
-                value={modelCount}
-                onChangeText={setModelCount}
-                placeholder="Ví dụ: 1–2 người"
-                placeholderTextColor="#9CA3AF"
-                style={styles.singleLineInput}
-              />
-              <Text style={[styles.fieldLabel, styles.fieldLabelSpacing]}>Giới tính (nếu có)</Text>
-              <TextInput
-                value={modelGender}
-                onChangeText={setModelGender}
-                placeholder="Ví dụ: nữ — hoặc không yêu cầu"
-                placeholderTextColor="#9CA3AF"
-                style={styles.singleLineInput}
-              />
-              <Text style={[styles.fieldLabel, styles.fieldLabelSpacing]}>Chiều cao · phong cách · concept</Text>
-              <TextInput
-                value={modelLook}
-                onChangeText={setModelLook}
-                placeholder="VD: cao từ 165cm, edgy, concept tối giản..."
-                placeholderTextColor="#9CA3AF"
-                multiline
-                style={[styles.input, styles.textArea, styles.textAreaNoTopMargin]}
-              />
-            </>
-          ) : (
-            <>
-              <Text style={styles.fieldLabel}>Phong cách chụp</Text>
-              <TextInput
-                value={photoStyle}
-                onChangeText={setPhotoStyle}
-                placeholder="Ví dụ: cinematic, catalogue, editorial..."
-                placeholderTextColor="#9CA3AF"
-                style={styles.singleLineInput}
-              />
-              <Text style={[styles.fieldLabel, styles.fieldLabelSpacing]}>Hậu kỳ / retouch</Text>
-              <TextInput
-                value={needsRetouch}
-                onChangeText={setNeedsRetouch}
-                placeholder="Ví dụ: cần retouch nhẹ ấn định màu / không cần / trao đổi..."
-                placeholderTextColor="#9CA3AF"
-                style={styles.singleLineInput}
-              />
-              <Text style={[styles.fieldLabel, styles.fieldLabelSpacing]}>Địa điểm (studio / ngoại cảnh)</Text>
-              <TextInput
-                value={locationPref}
-                onChangeText={setLocationPref}
-                placeholder="Studio có sẵn của bạn / cần ngoại cảnh / ..."
-                placeholderTextColor="#9CA3AF"
-                style={styles.singleLineInput}
-              />
-              <Text style={[styles.fieldLabel, styles.fieldLabelSpacing]}>Thiết bị</Text>
-              <TextInput
-                value={gearNeeds}
-                onChangeText={setGearNeeds}
-                placeholder="Ví dụ: cần strobe · kèm máy phụ..."
-                placeholderTextColor="#9CA3AF"
-                multiline
-                style={[styles.input, styles.textArea, styles.textAreaNoTopMargin]}
-              />
-            </>
-          )}
-          <Text style={[styles.fieldLabel, styles.fieldLabelSpacing]}>Chi tiết thêm</Text>
+          <Text style={styles.cardTitle}>{t("booking.budget")}</Text>
+          <Text style={styles.fieldHint}>{t("booking.budgetHint")}</Text>
           <TextInput
-            value={extraRequest}
-            onChangeText={setExtraRequest}
-            placeholder={
-              providerKind === "model"
-                ? "Thời trang mang theo, moodboard link, briefing ekip..."
-                : "Brief thương hiệu, moodboard, thời lượng, quyền ảnh..."
-            }
+            value={budgetInput}
+            onChangeText={(text) => {
+              const digits = text.replace(/[^\d]/g, "");
+              if (!digits) {
+                setBudgetInput("");
+                return;
+              }
+              const n = Number(digits);
+              setBudgetInput(Number.isFinite(n) ? formatBudgetVndInput(n) : "");
+            }}
+            placeholder={t("booking.budgetPlaceholder")}
             placeholderTextColor="#9CA3AF"
+            keyboardType="number-pad"
+            style={styles.singleLineInput}
+          />
+          {budgetInput.length > 0 && parsedBudget == null ? (
+            <Text style={styles.fieldError}>{t("booking.budgetMinError")}</Text>
+          ) : null}
+        </View>
+
+        <View style={[styles.optionCard, { marginTop: 16 }]}>
+          <Text style={styles.cardTitle}>{t("booking.extraRequirements")}</Text>
+          <ImeSafeTextInput
+            fieldId="booking-extra-requirements"
             multiline
-            style={[styles.input, styles.textArea, styles.textAreaNoTopMargin]}
+            placeholder={t("booking.extraPlaceholder")}
+            placeholderTextColor="#9CA3AF"
+            remountToken={extraReqRemountToken}
+            initialValue={extraReqInitial}
+            onTyping={onExtraRequirementsTyping}
+            style={extraRequirementsStyle}
           />
         </View>
 
         <Pressable
           style={[styles.primaryBtn, !canContinue && styles.primaryBtnDisabled]}
           disabled={!canContinue}
-          onPress={async () => {
-            const categoryTitle = selectedService?.title?.trim() || "casting";
-            const jobTitle = marketplaceJobDisplayTitle(providerKind, categoryTitle);
-            const detailsNote = composeBookingDetailsNote({
-              providerType: providerKind,
-              modelCount,
-              modelGender,
-              modelLook,
-              photoStyle,
-              needsRetouch,
-              locationPref,
-              gearNeeds,
-              extraFreeText: extraRequest,
-            });
+          onPress={() => {
+            if (!selectedAddress || parsedBudget == null) return;
 
-            await createJobPost({
-              serviceTitle: jobTitle,
-              providerType: providerKind,
-              serviceCategory: categoryTitle,
-              customerName: user?.displayName?.trim() || selectedAddress?.contactName || "Khách hàng",
-              customerPhone: user?.phoneNumber?.trim() || selectedAddress?.phone || "Chưa cập nhật",
-              addressLabel: selectedAddress?.label ?? "Địa chỉ đã chọn",
-              addressDetail: selectedAddress?.detail ?? "",
-              lat: selectedAddress?.lat,
-              lng: selectedAddress?.lng,
-              schedule: `${selectedDay}/${selectedMonth}/${selectedYear} · ${selectedHour}:${selectedMinute}`,
-              note: detailsNote,
-              budgetTotal: estimateBudgetFromServicePriceFrom(
-                services.find((s) => s.id === selectedService?.id)?.priceFrom,
-              ),
-            });
-
-            const rootTabNavigation = navigation.getParent()?.getParent() as any;
-            if (rootTabNavigation?.navigate) {
-              Alert.alert(
-                "Đăng tin thành công",
-                "Tin casting đã được gửi đến mẫu ảnh / ekip phù hợp trong khu vực.",
-              );
-              rootTabNavigation.navigate("Activity");
+            if (editJobId) {
+              const j = jobs.find((x) => x.id === editJobId);
+              if (!j || j.status !== "open") {
+                Alert.alert(t("activity.editUnavailableTitle"), t("activity.editUnavailableBody"));
+                return;
+              }
+              const categoryVi = (j.serviceCategory?.trim() || j.serviceTitle || "casting").trim();
+              const jobTitle = marketplaceJobDisplayTitle(providerKind, categoryVi, "vi");
+              const jobTitleEn = marketplaceJobDisplayTitle(providerKind, categoryVi, "en");
+              const draft: JobPostDraft = {
+                providerKind,
+                serviceTitle: jobTitle,
+                serviceTitleEn: jobTitleEn,
+                serviceCategory: categoryVi,
+                customerName:
+                  user?.displayName?.trim() || selectedAddress.contactName || t("activity.customerFallback"),
+                customerPhone:
+                  user?.phoneNumber?.trim() || selectedAddress.phone || t("booking.phoneNotSet"),
+                addressLabel: selectedAddress.label,
+                addressDetail: selectedAddress.detail,
+                lat: selectedAddress.lat,
+                lng: selectedAddress.lng,
+                schedule: `${selectedDay}/${selectedMonth}/${selectedYear} · ${selectedHour}:${selectedMinute}`,
+                extraRequirements: extraLive.current.trim(),
+                budgetVnd: parsedBudget,
+              };
+              navigation.navigate("JobPostPayment", {
+                draft,
+                editJobId,
+                editPublicCode: j.publicCode,
+              });
               return;
             }
 
-            navigation.navigate("BookingSuccess");
+            const categoryVi = selectedService
+              ? getServiceTitle("vi", selectedService.id, selectedService.title)
+              : localizedServiceTitle?.trim() || "casting";
+            const categoryEn = selectedService
+              ? getServiceTitle("en", selectedService.id, selectedService.title)
+              : categoryVi;
+            const jobTitle = marketplaceJobDisplayTitle(providerKind, categoryVi, "vi");
+            const draft: JobPostDraft = {
+              providerKind,
+              serviceTitle: jobTitle,
+              serviceTitleEn: marketplaceJobDisplayTitle(providerKind, categoryEn, "en"),
+              serviceCategory: categoryVi,
+              customerName:
+                user?.displayName?.trim() || selectedAddress.contactName || t("activity.customerFallback"),
+              customerPhone:
+                user?.phoneNumber?.trim() || selectedAddress.phone || t("booking.phoneNotSet"),
+              addressLabel: selectedAddress.label,
+              addressDetail: selectedAddress.detail,
+              lat: selectedAddress.lat,
+              lng: selectedAddress.lng,
+              schedule: `${selectedDay}/${selectedMonth}/${selectedYear} · ${selectedHour}:${selectedMinute}`,
+              extraRequirements: extraLive.current.trim(),
+              budgetVnd: parsedBudget,
+            };
+            navigation.navigate("JobPostPayment", { draft });
           }}
         >
-          <Text style={styles.primaryBtnText}>Đăng công việc</Text>
+          <Text style={styles.primaryBtnText}>
+            {editJobId ? t("booking.continueToSaveEdit") : t("booking.continueToPublish")}
+          </Text>
           <Ionicons name="arrow-forward" size={18} color="#fff" />
         </Pressable>
       </ScrollView>
@@ -521,7 +797,7 @@ export function AddressSelectScreen({ navigation, route }: Props) {
           <Pressable style={styles.modalBackdrop} onPress={() => setIsDatePickerVisible(false)} />
           <View style={styles.modalSheet}>
             <View style={styles.modalHandle} />
-            <Text style={styles.modalTitle}>Chọn ngày làm</Text>
+            <Text style={styles.modalTitle}>{t("booking.pickWorkDate")}</Text>
 
             <View style={styles.wheelWrap}>
               <View pointerEvents="none" style={styles.wheelHighlight} />
@@ -600,7 +876,7 @@ export function AddressSelectScreen({ navigation, route }: Props) {
           <Pressable style={styles.modalBackdrop} onPress={() => setIsTimePickerVisible(false)} />
           <View style={styles.modalSheet}>
             <View style={styles.modalHandle} />
-            <Text style={styles.modalTitle}>Chọn giờ làm</Text>
+            <Text style={styles.modalTitle}>{t("booking.pickTime")}</Text>
 
             <View style={styles.wheelWrap}>
               <View pointerEvents="none" style={styles.wheelHighlight} />
@@ -668,6 +944,7 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     padding: bookingTheme.spacing.lg,
+    paddingTop: 12,
     paddingBottom: 120,
     backgroundColor: bookingTheme.colors.background,
   },
@@ -676,6 +953,20 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 12,
     marginBottom: 18,
+    marginTop: 4,
+  },
+  fieldHint: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: bookingTheme.colors.textSecondary,
+    marginBottom: 10,
+    fontWeight: "500",
+  },
+  fieldError: {
+    fontSize: 12,
+    color: "#DC2626",
+    marginTop: 6,
+    fontWeight: "700",
   },
   backBtn: {
     width: 42,
@@ -780,16 +1071,88 @@ const styles = StyleSheet.create({
     borderRadius: bookingTheme.radius.lg,
     padding: bookingTheme.spacing.md,
     marginBottom: 12,
+    position: "relative",
     ...bookingShadow,
   },
+  addressEditBtn: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    zIndex: 2,
+    padding: 6,
+  },
+  radioHit: {
+    paddingTop: 2,
+  },
+  addressTextHit: {
+    flex: 1,
+    minWidth: 0,
+  },
+  addressEditCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  editFieldLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: bookingTheme.colors.textSecondary,
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  editFieldLabelFirst: {
+    marginTop: 0,
+  },
+  editInput: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: bookingTheme.radius.md,
+    borderWidth: 1,
+    borderColor: bookingTheme.colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: bookingTheme.colors.text,
+  },
+  editInputArea: {
+    minHeight: 76,
+    textAlignVertical: "top",
+  },
+  editInputAreaSmall: {
+    minHeight: 56,
+    textAlignVertical: "top",
+  },
+  editInputError: {
+    borderColor: "#DC2626",
+  },
+  editActions: {
+    marginTop: 14,
+    gap: 10,
+  },
+  editSaveBtn: {
+    borderRadius: bookingTheme.radius.pill,
+    backgroundColor: bookingTheme.colors.success,
+    paddingVertical: 13,
+    alignItems: "center",
+  },
+  editSaveBtnDisabled: { opacity: 0.65 },
+  editSaveBtnText: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },
+  editDeleteBtn: {
+    borderRadius: bookingTheme.radius.pill,
+    borderWidth: 1.5,
+    borderColor: "#DC2626",
+    paddingVertical: 12,
+    alignItems: "center",
+    backgroundColor: "#FEF2F2",
+  },
+  editDeleteBtnText: { color: "#B91C1C", fontWeight: "800", fontSize: 14 },
   addressCardActive: {
     borderWidth: 1.5,
     borderColor: bookingTheme.colors.success,
   },
   addressRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 12,
+    paddingRight: 40,
   },
   radioOuter: {
     width: 24,
@@ -820,17 +1183,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     color: bookingTheme.colors.text,
-  },
-  defaultBadge: {
-    backgroundColor: bookingTheme.colors.mutedGreen,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: bookingTheme.radius.pill,
-  },
-  defaultBadgeText: {
-    color: bookingTheme.colors.success,
-    fontSize: 12,
-    fontWeight: "800",
   },
   addressDetail: {
     marginTop: 4,
@@ -879,6 +1231,15 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
     color: "#1D4ED8",
+  },
+  mapSection: {
+    marginTop: 6,
+    marginBottom: 4,
+  },
+  mapCard: {
+    borderRadius: bookingTheme.radius.lg,
+    overflow: "hidden",
+    ...bookingShadow,
   },
   useLocationBtn: {
     marginTop: 8,

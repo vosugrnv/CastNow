@@ -1,10 +1,22 @@
-import React, { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
+import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../../components/ImeSafeTextInput";
 import { persistNewBookingAddress } from "../../lib/bookingAddresses";
+import { isValidPersonName, isValidPlaceLabel, usePersonNameInput } from "../../lib/personName";
+import { useLocale } from "../../contexts/LocaleContext";
 import { useUser } from "../../contexts/UserContext";
 import type { AddressItem } from "../../types/bookingAddress";
 import { BookingStackParamList } from "../../navigation/BookingStack";
@@ -12,110 +24,200 @@ import { bookingShadow, bookingTheme } from "../../theme/bookingTheme";
 
 type Props = NativeStackScreenProps<BookingStackParamList, "AddAddress">;
 
+/** Tọa độ mặc định (TP.HCM) khi chỉ nhập địa chỉ chữ — backend vẫn nhận lat/lng. */
+const DEFAULT_COORDS = { lat: 10.7769, lng: 106.7009 };
+
+function normalizeStoredPhone(raw: string | undefined): string {
+  if (!raw?.trim()) return "";
+  let d = raw.replace(/\D/g, "");
+  if (d.startsWith("84") && d.length >= 10) d = `0${d.slice(2)}`;
+  return d;
+}
+
 export function AddAddressScreen({ navigation }: Props) {
+  const { t } = useLocale();
   const { user } = useUser();
-  const [addressLabel, setAddressLabel] = useState("");
-  const [contactName, setContactName] = useState("");
+
+  const contactRemountToken = useMemo(
+    () => `${user?.authUid ?? "anon"}-${user?.displayName?.trim() ? "n" : "0"}`,
+    [user?.authUid, user?.displayName],
+  );
+  const labelField = usePersonNameInput({ fieldId: "address-label" });
+  const contactField = usePersonNameInput({
+    fieldId: "contact-name",
+    initialValue: user?.displayName?.trim() ?? "",
+    remountToken: contactRemountToken,
+  });
+
+  const detailLive = useRef("");
+  const detailInputRef = useRef<ImeSafeTextInputHandle>(null);
+  const noteLive = useRef("");
+  const phoneSeededRef = useRef(false);
+
+  const [imeTick, bumpIme] = useReducer((n) => n + 1, 0);
   const [phone, setPhone] = useState("");
-  const [addressDetail, setAddressDetail] = useState("");
-  const [note, setNote] = useState("");
+  const [saveLoading, setSaveLoading] = useState(false);
+
+  useEffect(() => {
+    if (phoneSeededRef.current) return;
+    const n = normalizeStoredPhone(user?.phoneNumber);
+    if (n.length >= 10) {
+      setPhone(n);
+      phoneSeededRef.current = true;
+    }
+  }, [user?.phoneNumber]);
+
+  const addressDetailStyle = useMemo(() => [styles.input, styles.textArea], []);
+  const addressNoteStyle = useMemo(() => [styles.input, styles.textAreaSmall], []);
 
   const isPhoneValid = useMemo(() => /^0\d{9,10}$/.test(phone.replace(/[^\d]/g, "")), [phone]);
-  const canSave =
-    addressLabel.trim().length >= 2 &&
-    contactName.trim().length >= 2 &&
-    addressDetail.trim().length >= 8 &&
-    isPhoneValid;
+  const canSave = useMemo(() => {
+    void imeTick;
+    return (
+      isValidPlaceLabel(labelField.getValue()) &&
+      isValidPersonName(contactField.getValue()) &&
+      detailLive.current.trim().length >= 8 &&
+      isPhoneValid
+    );
+  }, [imeTick, labelField.tick, contactField.tick, phone, isPhoneValid]);
+
+  const goToAddressList = useCallback(
+    (saved: AddressItem) => {
+      navigation.navigate("AddressSelect", { newAddress: saved });
+    },
+    [navigation],
+  );
 
   const handleSave = async () => {
-    if (!canSave) {
+    if (!canSave || saveLoading) {
       return;
     }
 
     const draft: AddressItem = {
       id: `custom-${Date.now()}`,
-      label: addressLabel.trim(),
-      detail: addressDetail.trim(),
-      contactName: contactName.trim(),
+      label: labelField.getValue().trim(),
+      detail: detailLive.current.trim(),
+      contactName: contactField.getValue().trim(),
       phone: phone.trim(),
-      note: note.trim() || undefined,
+      note: noteLive.current.trim() || undefined,
+      lat: DEFAULT_COORDS.lat,
+      lng: DEFAULT_COORDS.lng,
     };
 
-    const saved = await persistNewBookingAddress(user?.authUid, draft);
-    navigation.navigate("AddressSelect", { newAddress: saved });
+    setSaveLoading(true);
+    try {
+      const { address: saved, remoteSynced } = await persistNewBookingAddress(user?.authUid, draft);
+      if (!remoteSynced) {
+        Alert.alert(t("booking.address.savePartialTitle"), t("booking.address.savePartialBody"), [
+          { text: t("common.ok"), onPress: () => goToAddressList(saved) },
+        ]);
+      } else {
+        goToAddressList(saved);
+      }
+    } catch {
+      Alert.alert(t("booking.address.saveErrorTitle"), t("booking.address.saveErrorBody"));
+    } finally {
+      setSaveLoading(false);
+    }
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.header}>
           <Pressable style={styles.backBtn} onPress={() => navigation.goBack()}>
             <Ionicons name="chevron-back" size={22} color={bookingTheme.colors.text} />
           </Pressable>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Thêm địa chỉ mới</Text>
-            <Text style={styles.subtitle}>Nhập địa chỉ để hệ thống điều phối thợ chính xác hơn</Text>
+            <Text style={styles.title}>{t("booking.address.addTitle")}</Text>
+            <Text style={styles.subtitle}>{t("booking.address.addSubtitle")}</Text>
           </View>
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.fieldLabel}>Tên địa chỉ</Text>
-          <TextInput
-            value={addressLabel}
-            onChangeText={setAddressLabel}
-            placeholder="Ví dụ: Nhà riêng, Công ty, Chung cư"
+          <Text style={styles.fieldLabel}>{t("booking.address.label")}</Text>
+          <ImeSafeTextInput
+            ref={labelField.inputRef}
+            {...labelField.imeProps}
+            placeholder={t("booking.address.labelPlaceholder")}
             placeholderTextColor="#9CA3AF"
             style={styles.input}
           />
 
-          <Text style={styles.fieldLabel}>Người liên hệ</Text>
-          <TextInput
-            value={contactName}
-            onChangeText={setContactName}
-            placeholder="Nhập họ và tên người nhận việc"
+          <Text style={styles.fieldLabel}>{t("booking.address.detail")}</Text>
+          <Text style={styles.hintMuted}>{t("booking.address.detailOnlyHint")}</Text>
+          <ImeSafeTextInput
+            ref={detailInputRef}
+            fieldId="address-detail"
+            multiline
+            placeholder={t("booking.address.detailPlaceholder")}
+            placeholderTextColor="#9CA3AF"
+            onTyping={(text) => {
+              detailLive.current = text;
+              bumpIme();
+            }}
+            style={addressDetailStyle}
+          />
+
+          <View style={styles.labelRow}>
+            <Text style={styles.fieldLabelInline}>{t("booking.address.contact")}</Text>
+            <Ionicons name="create-outline" size={18} color={bookingTheme.colors.textSecondary} />
+          </View>
+          <ImeSafeTextInput
+            ref={contactField.inputRef}
+            {...contactField.imeProps}
+            placeholder={t("booking.address.contactPlaceholder")}
             placeholderTextColor="#9CA3AF"
             style={styles.input}
           />
 
-          <Text style={styles.fieldLabel}>Số điện thoại</Text>
+          <View style={styles.labelRow}>
+            <Text style={styles.fieldLabelInline}>{t("booking.address.phone")}</Text>
+            <Ionicons name="create-outline" size={18} color={bookingTheme.colors.textSecondary} />
+          </View>
           <TextInput
             value={phone}
             onChangeText={setPhone}
-            placeholder="Nhập số điện thoại"
+            placeholder={t("booking.address.phonePlaceholder")}
             placeholderTextColor="#9CA3AF"
             keyboardType="phone-pad"
             style={[styles.input, phone.length > 0 && !isPhoneValid && styles.inputError]}
           />
 
-          <Text style={styles.fieldLabel}>Địa chỉ chi tiết</Text>
-          <TextInput
-            value={addressDetail}
-            onChangeText={setAddressDetail}
-            placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành"
-            placeholderTextColor="#9CA3AF"
+          <Text style={styles.fieldLabel}>{t("booking.address.note")}</Text>
+          <ImeSafeTextInput
+            fieldId="address-note"
             multiline
-            style={[styles.input, styles.textArea]}
-          />
-
-          <Text style={styles.fieldLabel}>Ghi chú thêm</Text>
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            placeholder="Ví dụ: tầng 8, gọi trước 10 phút, vào cổng phụ..."
+            placeholder={t("booking.address.notePlaceholder")}
             placeholderTextColor="#9CA3AF"
-            multiline
-            style={[styles.input, styles.textAreaSmall]}
+            onTyping={(text) => {
+              noteLive.current = text;
+            }}
+            style={addressNoteStyle}
           />
         </View>
 
         <Pressable
-          style={[styles.primaryBtn, !canSave && styles.primaryBtnDisabled]}
-          disabled={!canSave}
+          style={[styles.primaryBtn, (!canSave || saveLoading) && styles.primaryBtnDisabled]}
+          disabled={!canSave || saveLoading}
           onPress={handleSave}
         >
-          <Text style={styles.primaryBtnText}>Lưu địa chỉ</Text>
-          <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+          {saveLoading ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <>
+              <Text style={styles.primaryBtnText}>{t("booking.address.save")}</Text>
+              <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+            </>
+          )}
         </Pressable>
+        {saveLoading ? (
+          <Text style={styles.saveHint}>{t("booking.address.saving")}</Text>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -123,86 +225,81 @@ export function AddAddressScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: bookingTheme.colors.background },
-  content: { padding: bookingTheme.spacing.lg, paddingBottom: 120 },
-  header: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-    marginBottom: 18,
-  },
+  content: { padding: bookingTheme.spacing.lg, paddingBottom: 40 },
+  header: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 20 },
   backBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: bookingTheme.colors.surface,
-    justifyContent: "center",
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
+    justifyContent: "center",
+    ...bookingShadow,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: bookingTheme.colors.text,
-  },
-  subtitle: {
-    marginTop: 4,
-    color: bookingTheme.colors.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
-  },
+  title: { fontSize: 22, fontWeight: "800", color: bookingTheme.colors.text },
+  subtitle: { fontSize: 13, color: bookingTheme.colors.textSecondary, marginTop: 4 },
   card: {
-    backgroundColor: bookingTheme.colors.surface,
+    backgroundColor: "#FFFFFF",
     borderRadius: bookingTheme.radius.lg,
-    padding: bookingTheme.spacing.md,
+    padding: bookingTheme.spacing.lg,
     ...bookingShadow,
   },
   fieldLabel: {
-    marginTop: 12,
-    marginBottom: 8,
     fontSize: 13,
     fontWeight: "700",
-    color: bookingTheme.colors.text,
+    color: bookingTheme.colors.textSecondary,
+    marginBottom: 8,
+    marginTop: 12,
+  },
+  hintMuted: {
+    fontSize: 12,
+    color: "#94A3B8",
+    marginBottom: 8,
+    marginTop: -4,
+  },
+  labelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  fieldLabelInline: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "700",
+    color: bookingTheme.colors.textSecondary,
   },
   input: {
-    minHeight: 50,
-    borderRadius: bookingTheme.radius.md,
     borderWidth: 1,
     borderColor: bookingTheme.colors.border,
-    backgroundColor: "#FAFBFF",
+    borderRadius: bookingTheme.radius.md,
     paddingHorizontal: 14,
-    fontSize: 14,
-    color: bookingTheme.colors.text,
-  },
-  inputError: {
-    borderColor: "#EF4444",
-  },
-  textArea: {
-    minHeight: 96,
-    paddingTop: 12,
-    textAlignVertical: "top",
-  },
-  textAreaSmall: {
-    minHeight: 74,
-    paddingTop: 12,
-    textAlignVertical: "top",
-  },
-  primaryBtn: {
-    marginTop: 22,
-    backgroundColor: bookingTheme.colors.success,
-    borderRadius: bookingTheme.radius.pill,
-    paddingVertical: 16,
-    paddingHorizontal: 20,
-    justifyContent: "center",
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 8,
-    ...bookingShadow,
-  },
-  primaryBtnDisabled: {
-    opacity: 0.5,
-  },
-  primaryBtnText: {
-    color: "#FFFFFF",
+    paddingVertical: 12,
     fontSize: 15,
-    fontWeight: "800",
+    color: bookingTheme.colors.text,
+    backgroundColor: "#FAFAFA",
+  },
+  inputError: { borderColor: "#DC2626" },
+  textArea: { minHeight: 88, textAlignVertical: "top" },
+  textAreaSmall: { minHeight: 64, textAlignVertical: "top" },
+  primaryBtn: {
+    marginTop: 24,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: bookingTheme.colors.primary,
+    paddingVertical: 16,
+    borderRadius: bookingTheme.radius.lg,
+    minHeight: 54,
+  },
+  primaryBtnDisabled: { opacity: 0.45 },
+  primaryBtnText: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
+  saveHint: {
+    marginTop: 8,
+    textAlign: "center",
+    fontSize: 12,
+    color: bookingTheme.colors.textSecondary,
   },
 });

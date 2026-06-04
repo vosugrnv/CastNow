@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Alert,
   Pressable,
@@ -9,9 +9,16 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  CASTNOW_SERVICES,
+  CASTNOW_SERVICE_GROUPS,
+  castnowCategoryLabelForServiceId,
+  castnowServiceDisplayTitle,
+} from "../../data/castnowServices";
+import { useLocale } from "../../contexts/LocaleContext";
 import WorkerScreenHeader from "../../components/worker/WorkerScreenHeader";
 import {
   workerColors as C,
@@ -19,12 +26,25 @@ import {
   workerShadowSoft,
 } from "../../theme/workerTheme";
 
-type Service = {
+/** Giá tham khảo mặc định (VNĐ/buổi) — chỉ gợi ý trên UI, không đồng bộ backend. */
+const DEFAULT_REFERENCE_RATE_VND: Record<string, number> = {
+  "1": 2800000,
+  "2": 2200000,
+  "3": 3200000,
+  "4": 3500000,
+  "5": 4000000,
+  "6": 2600000,
+  "7": 3000000,
+  "8": 2400000,
+};
+
+type ServiceRow = {
   id: string;
   name: string;
   category: string;
   baseRate: number;
   priceUnit: string;
+  icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"];
 };
 
 type ServiceState = {
@@ -32,31 +52,39 @@ type ServiceState = {
   rate: string;
 };
 
-const allServices: Service[] = [
-  { id: "s-clean", name: "Dọn dẹp nhà theo giờ", category: "Vệ sinh", baseRate: 80000, priceUnit: "đ/giờ" },
-  { id: "s-deep", name: "Tổng vệ sinh nhà", category: "Vệ sinh", baseRate: 350000, priceUnit: "đ/đơn" },
-  { id: "s-sofa", name: "Giặt sofa, ghế nệm", category: "Vệ sinh", baseRate: 250000, priceUnit: "đ/đơn" },
-  { id: "s-aircond", name: "Vệ sinh máy lạnh", category: "Điện lạnh", baseRate: 180000, priceUnit: "đ/máy" },
-  { id: "s-fridge", name: "Sửa tủ lạnh", category: "Điện lạnh", baseRate: 250000, priceUnit: "đ/đơn" },
-  { id: "s-elec", name: "Sửa điện nhà", category: "Sửa chữa", baseRate: 200000, priceUnit: "đ/đơn" },
-  { id: "s-water", name: "Sửa nước, đường ống", category: "Sửa chữa", baseRate: 220000, priceUnit: "đ/đơn" },
-  { id: "s-furn", name: "Lắp ráp nội thất", category: "Lắp đặt", baseRate: 250000, priceUnit: "đ/đơn" },
-  { id: "s-paint", name: "Sơn sửa, cải tạo", category: "Lắp đặt", baseRate: 400000, priceUnit: "đ/đơn" },
-  { id: "s-move", name: "Chuyển nhà, vận chuyển", category: "Vận chuyển", baseRate: 300000, priceUnit: "đ/giờ" },
-  { id: "s-it", name: "Hỗ trợ IT tại nhà", category: "Công nghệ", baseRate: 200000, priceUnit: "đ/đơn" },
-];
-
-const categories = ["Tất cả", ...Array.from(new Set(allServices.map((s) => s.category)))];
-
 export default function WorkerServicesScreen() {
   const insets = useSafeAreaInsets();
-  const [activeCat, setActiveCat] = useState("Tất cả");
+  const { t, locale } = useLocale();
+  const allLabel = t("worker.common.all");
+
+  const allServices: ServiceRow[] = useMemo(() => {
+    const unit = locale === "en" ? "VND/shoot" : "đ/buổi";
+    return CASTNOW_SERVICES.map((s) => ({
+      id: s.id,
+      name: castnowServiceDisplayTitle(s, locale),
+      category: castnowCategoryLabelForServiceId(s.id, locale),
+      baseRate: DEFAULT_REFERENCE_RATE_VND[s.id] ?? 2500000,
+      priceUnit: unit,
+      icon: s.icon,
+    }));
+  }, [locale]);
+
+  const categories = useMemo(
+    () => [
+      allLabel,
+      ...CASTNOW_SERVICE_GROUPS.map((g) => (locale === "en" ? g.titleEn : g.title)),
+    ],
+    [allLabel, locale],
+  );
+
+  const [activeCat, setActiveCat] = useState(allLabel);
   const [state, setState] = useState<Record<string, ServiceState>>(() => {
     const initial: Record<string, ServiceState> = {};
-    for (const s of allServices) {
+    for (const s of CASTNOW_SERVICES) {
+      const rate = DEFAULT_REFERENCE_RATE_VND[s.id] ?? 2500000;
       initial[s.id] = {
-        enabled: ["s-clean", "s-deep", "s-aircond"].includes(s.id),
-        rate: String(s.baseRate),
+        enabled: ["1", "2", "5"].includes(s.id),
+        rate: String(rate),
       };
     }
     return initial;
@@ -64,10 +92,10 @@ export default function WorkerServicesScreen() {
 
   const filtered = useMemo(
     () =>
-      activeCat === "Tất cả"
+      activeCat === allLabel
         ? allServices
         : allServices.filter((s) => s.category === activeCat),
-    [activeCat],
+    [activeCat, allLabel, allServices],
   );
 
   const enabledCount = Object.values(state).filter((s) => s.enabled).length;
@@ -83,18 +111,18 @@ export default function WorkerServicesScreen() {
 
   const onSave = () => {
     if (enabledCount === 0) {
-      Alert.alert("Dịch vụ", "Hãy bật ít nhất 1 dịch vụ để nhận việc.");
+      Alert.alert(t("worker.services.title"), t("worker.services.alertMinOne"));
       return;
     }
-    Alert.alert("Đã lưu", `Bạn đang nhận ${enabledCount} dịch vụ.`);
+    Alert.alert(t("worker.common.success"), t("worker.services.alertSaved", { count: enabledCount }));
   };
 
   return (
     <View style={styles.safe}>
       <WorkerScreenHeader
-        title="Dịch vụ đảm nhận"
-        subtitle="Bật dịch vụ và set giá tham khảo cho khách."
-        rightLabel="Lưu"
+        title={t("worker.services.title")}
+        subtitle={t("worker.services.subtitle")}
+        rightLabel={t("worker.common.save")}
         onRightPress={onSave}
       />
 
@@ -103,14 +131,15 @@ export default function WorkerServicesScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={[styles.summary, workerShadowSoft]}>
-          <MaterialCommunityIcons name="toolbox-outline" size={22} color={C.primary} />
+          <MaterialCommunityIcons name="camera-outline" size={22} color={C.primary} />
           <View style={{ flex: 1 }}>
             <Text style={styles.summaryText}>
-              Đang nhận {enabledCount}/{allServices.length} dịch vụ
+              {t("worker.services.summaryText", {
+                enabled: enabledCount,
+                total: allServices.length,
+              })}
             </Text>
-            <Text style={styles.summarySub}>
-              Bật càng nhiều dịch vụ, hệ thống càng đề xuất nhiều việc phù hợp.
-            </Text>
+            <Text style={styles.summarySub}>{t("worker.services.summarySub")}</Text>
           </View>
         </View>
 
@@ -135,8 +164,8 @@ export default function WorkerServicesScreen() {
             <View key={s.id} style={[styles.card, workerShadowSoft]}>
               <View style={styles.cardTopRow}>
                 <View style={[styles.iconWrap, item.enabled && { backgroundColor: C.primary }]}>
-                  <Ionicons
-                    name="construct-outline"
+                  <MaterialCommunityIcons
+                    name={s.icon}
                     size={18}
                     color={item.enabled ? "#FFFFFF" : C.primary}
                   />
@@ -155,10 +184,10 @@ export default function WorkerServicesScreen() {
 
               {item.enabled ? (
                 <View style={styles.rateRow}>
-                  <Text style={styles.rateLabel}>Giá báo:</Text>
+                  <Text style={styles.rateLabel}>{t("worker.services.rateLabel")}</Text>
                   <TextInput
                     value={item.rate}
-                    onChangeText={(t) => setRate(s.id, t)}
+                    onChangeText={(txt) => setRate(s.id, txt)}
                     keyboardType="numeric"
                     placeholder="0"
                     placeholderTextColor={C.textSubtle}

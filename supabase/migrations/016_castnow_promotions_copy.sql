@@ -1,4 +1,4 @@
--- Refresh seeded promotion copy for CastNow (replaces legacy TaskNow / "thợ" wording).
+-- Refresh seeded promotion copy for CastNow (replaces legacy TaskNow / service-provider wording).
 -- Rows use fixed ids from 012_customer_tasker_links_promotions.sql.
 
 update public.app_promotions

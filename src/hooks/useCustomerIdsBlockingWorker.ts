@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { isSupabaseConfigured } from "../lib/supabase";
 import { listCustomerIdsBlockingWorker } from "../lib/supabaseService";
 
-/** Khách hàng đã chặn thợ `workerId` — ẩn tin việc mở của các khách đó trên app Partner. */
+/** Khách hàng đã chặn đối tác `workerId` — ẩn tin casting mở của các khách đó trên app đối tác. */
 export function useCustomerIdsBlockingWorker(workerId: string | undefined): Set<string> {
   const [ids, setIds] = useState<Set<string>>(() => new Set());
 

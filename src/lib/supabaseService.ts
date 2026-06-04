@@ -1,5 +1,14 @@
+import {
+  hasWardSelectionsInPrefs,
+  jobMatchesSavedServiceArea,
+  parsePartnerCastingAreaJson,
+  serviceAreaLabelsFromPrefs,
+  type CastingJobAddressSlice,
+  type WorkerServiceAreaPersisted,
+} from "./castingServiceAreaMatch";
 import { formatErrorMessage } from "./formatErrorMessage";
 import { isSupabaseConfigured, supabase } from "./supabase";
+import { vnCitiesEquivalent } from "./vnCityMatch";
 
 export type WalletTransaction = {
   id: string;
@@ -177,6 +186,14 @@ function toUserProfileFromRpc(row: Record<string, any>) {
     partnerApplicationId: row.partner_application_id ? String(row.partner_application_id) : undefined,
     partnerApplicationStatus,
     partnerRoleApprovedAt: row.partner_role_approved_at ? String(row.partner_role_approved_at) : undefined,
+    partnerRegistrationKind:
+      row.partner_registration_kind === 'photographer'
+        ? 'photographer'
+        : row.partner_registration_kind === 'model'
+          ? 'model'
+          : undefined,
+    partnerCastingInvoicesCount:
+      row.partner_casting_invoices_count != null ? Number(row.partner_casting_invoices_count) || 0 : 0,
   };
 }
 
@@ -414,7 +431,7 @@ function normalizePartnerApplicationError(error: unknown): Error {
   const raw = formatErrorMessage(error);
   const m = raw.toLowerCase();
   if (m.includes("already_pending")) return new Error("Bạn đã có hồ sơ đang chờ duyệt.");
-  if (m.includes("already_worker")) return new Error("Tài khoản đã là Partner / thợ.");
+  if (m.includes("already_worker")) return new Error("Tài khoản đã là đối tác CastNow (nhiếp ảnh gia hoặc mẫu ảnh).");
   if (m.includes("not_admin")) return new Error("Chỉ quản trị viên mới thực hiện được.");
   if (m.includes("already_reviewed")) return new Error("Đơn này đã được xử lý.");
   if (m.includes("application_not_found")) return new Error("Không tìm thấy đơn đăng ký.");
@@ -424,9 +441,7 @@ function normalizePartnerApplicationError(error: unknown): Error {
 export async function submitPartnerApplication(payload: {
   userId: string;
   portraitUrl: string;
-  idCardUrl: string;
   fullName: string;
-  citizenId: string;
   birthDay: number;
   birthMonth: number;
   birthYear: number;
@@ -443,9 +458,9 @@ export async function submitPartnerApplication(payload: {
   const { data, error } = await supabase.rpc("app_submit_partner_application", {
     p_user_id: payload.userId,
     p_portrait_url: payload.portraitUrl,
-    p_id_card_url: payload.idCardUrl,
+    p_id_card_url: "",
     p_full_name: payload.fullName,
-    p_citizen_id: payload.citizenId,
+    p_citizen_id: "",
     p_birth_day: payload.birthDay,
     p_birth_month: payload.birthMonth,
     p_birth_year: payload.birthYear,
@@ -544,45 +559,42 @@ export async function getSharedReviewRecords() {
   return [];
 }
 
-export async function notifyBookingCompleted(_payload?: unknown) {
-  return true;
-}
-export async function notifyBookingConfirmed(_payload?: unknown) {
-  return true;
-}
 type PushPayload = {
   city?: string;
   title?: string;
   body?: string;
   jobId?: string;
-  /** Khách đăng việc — thợ trong danh sách chặn của khách sẽ không nhận push. */
+  /** Khách đăng việc — đối tác trong danh sách chặn của khách sẽ không nhận push. */
   customerId?: string;
+  /** Địa chỉ tin — dùng cùng logic lọc phường/xã với app đối tác khi có `partner_casting_area`. */
+  addressDetail?: string;
+  addressDetailEn?: string;
+  addressLabel?: string;
+  addressLabelEn?: string;
   lat?: number;
   lng?: number;
-  radiusKm?: number;
 };
 
-function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
-  const R = 6371;
-  const dLat = ((bLat - aLat) * Math.PI) / 180;
-  const dLng = ((bLng - aLng) * Math.PI) / 180;
-  const x =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((aLat * Math.PI) / 180) *
-      Math.cos((bLat * Math.PI) / 180) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-  return R * (2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)));
+function expoPushDataStrings(data?: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!data) return out;
+  for (const [k, v] of Object.entries(data)) {
+    if (typeof v === "string") out[k] = v;
+    else if (v === null || v === undefined) out[k] = "";
+    else out[k] = JSON.stringify(v);
+  }
+  return out;
 }
 
 async function pushExpoTokens(tokens: string[], title: string, body: string, data?: Record<string, unknown>) {
   if (tokens.length === 0) return;
+  const dataStrings = expoPushDataStrings(data);
   const messages = tokens.map((token) => ({
     to: token,
     sound: "default" as const,
     title,
     body,
-    data: data ?? {},
+    data: dataStrings,
   }));
   for (let i = 0; i < messages.length; i += 100) {
     const chunk = messages.slice(i, i + 100);
@@ -600,13 +612,12 @@ async function pushExpoTokens(tokens: string[], title: string, body: string, dat
 
 export async function notifyNewJobForCity(payload?: PushPayload) {
   if (!payload?.city) return true;
-  const radiusKm = payload.radiusKm ?? 15;
   const title = payload.title ?? "Công việc mới gần bạn";
   const body = payload.body ?? "Có khách hàng vừa đăng việc trong khu vực của bạn.";
 
   const workersRes = await supabase
     .from("worker_profiles")
-    .select("user_id,service_areas,current_lat,current_lng,profiles!inner(id,role,is_active,push_token)")
+    .select("user_id,service_areas,partner_casting_area,profiles!inner(id,role,is_active,push_token)")
     .eq("profiles.role", "worker")
     .eq("profiles.is_active", true);
 
@@ -640,20 +651,28 @@ export async function notifyNewJobForCity(payload?: PushPayload) {
     }
   }
 
+  const jobCity = String(payload.city);
+  const jobSlice: CastingJobAddressSlice = {
+    city: jobCity,
+    addressDetail: payload.addressDetail,
+    addressDetailEn: payload.addressDetailEn,
+    addressLabel: payload.addressLabel,
+    addressLabelEn: payload.addressLabelEn,
+    lat: typeof payload.lat === "number" ? payload.lat : undefined,
+    lng: typeof payload.lng === "number" ? payload.lng : undefined,
+  };
+
   workers.forEach((row: any) => {
     if (blockedWorkers.has(row.user_id)) return;
-    const serviceAreas = Array.isArray(row.service_areas) ? row.service_areas.map((x: unknown) => String(x).toLowerCase()) : [];
-    const inCityByArea = serviceAreas.includes(String(payload.city).toLowerCase());
-    const hasGeo =
-      typeof row.current_lat === "number" &&
-      typeof row.current_lng === "number" &&
-      typeof payload.lat === "number" &&
-      typeof payload.lng === "number";
-    const inRadius =
-      hasGeo &&
-      haversineKm(payload.lat as number, payload.lng as number, row.current_lat, row.current_lng) <= radiusKm;
-
-    if (!inCityByArea && !inRadius) return;
+    const serviceAreas = Array.isArray(row.service_areas) ? row.service_areas.map((x: unknown) => String(x)) : [];
+    const saved = parsePartnerCastingAreaJson(row.partner_casting_area);
+    let regionOk = false;
+    if (saved && hasWardSelectionsInPrefs(saved)) {
+      regionOk = jobMatchesSavedServiceArea(jobSlice, saved);
+    } else {
+      regionOk = serviceAreas.some((sa: string) => vnCitiesEquivalent(sa, jobCity));
+    }
+    if (!regionOk) return;
 
     targetUsers.push(row.user_id);
     const token = row.profiles?.push_token;
@@ -682,19 +701,22 @@ export async function notifyNewJobForCity(payload?: PushPayload) {
     });
   }
 
-  await pushExpoTokens(tokens, title, body, payload.jobId ? { jobId: payload.jobId } : {});
+  const pushData: Record<string, unknown> = { event_type: "new_job" };
+  if (payload.jobId) pushData.jobId = payload.jobId;
+  await pushExpoTokens(tokens, title, body, pushData);
   return true;
 }
 export async function notifyReviewReminder(_payload?: unknown) {
   return true;
 }
 
-export async function getNotifications(_userId: string) {
-  const { data, error } = await supabase
-    .from("app_notifications")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(50);
+export async function getNotifications(userId: string) {
+  const uid = typeof userId === "string" ? userId.trim() : "";
+  let query = supabase.from("app_notifications").select("*").order("created_at", { ascending: false }).limit(50);
+  if (uid) {
+    query = query.eq("target_user_id", uid);
+  }
+  const { data, error } = await query;
   if (error) throw error;
   return data ?? [];
 }
@@ -714,7 +736,10 @@ export async function markNotificationAsRead(id: string) {
 export type MarketplaceJobRow = {
   id: string;
   customerId: string;
+  /** Ảnh đại diện khách (profiles.avatar_url) — gắn khi load snapshot. */
+  customerAvatarUrl?: string;
   serviceTitle: string;
+  serviceTitleEn?: string;
   /** Đặt mẫu hay đặt nghiệp (null = dữ liệu cũ). */
   providerType?: "model" | "photographer";
   /** Hạng mục buổi chụp (vd. Chụp studio). */
@@ -722,11 +747,14 @@ export type MarketplaceJobRow = {
   customerName: string;
   customerPhone: string;
   addressLabel: string;
+  addressLabelEn?: string;
   addressDetail: string;
+  addressDetailEn?: string;
   city: string;
   schedule: string;
   note: string;
-  status: "open" | "assigned" | "completed";
+  noteEn?: string;
+  status: "open" | "awaiting_partner_fee" | "assigned" | "completed";
   assignedWorkerId?: string;
   assignedWorkerName?: string;
   selectedBidId?: string;
@@ -734,19 +762,87 @@ export type MarketplaceJobRow = {
   lng?: number;
   createdAt: string;
   updatedAt: string;
+  /** Bắt đầu chờ đối tác nạp ví / trả phí (sau khi khách chọn báo giá). */
+  partnerFeeWaitingSince?: string;
   budgetTotal?: number;
+  /** Mã đơn 10 ký tự A-Z0-9 */
+  publicCode?: string;
+  paymentStatus?: "pending_payment" | "escrow_held" | "released" | "none" | "partner_fee_paid";
 };
+
+function mapMarketplaceJobRow(data: Record<string, unknown>): MarketplaceJobRow {
+  const rawCustomerId = data.customer_id;
+  const customerId =
+    rawCustomerId != null && String(rawCustomerId).trim() !== "" ? String(rawCustomerId) : "";
+  return {
+    id: String(data.id),
+    customerId,
+    serviceTitle: String(data.service_title),
+    serviceTitleEn:
+      data.service_title_en != null ? String(data.service_title_en).trim() || undefined : undefined,
+    providerType:
+      data.provider_type === "photographer"
+        ? "photographer"
+        : data.provider_type === "model"
+          ? "model"
+          : undefined,
+    serviceCategory: data.service_category != null ? String(data.service_category) : undefined,
+    customerName: String(data.customer_name ?? ""),
+    customerPhone: String(data.customer_phone ?? ""),
+    addressLabel: String(data.address_label),
+    addressLabelEn:
+      data.address_label_en != null ? String(data.address_label_en).trim() || undefined : undefined,
+    addressDetail: String(data.address_detail),
+    addressDetailEn:
+      data.address_detail_en != null ? String(data.address_detail_en).trim() || undefined : undefined,
+    city: String(data.city),
+    schedule: String(data.schedule_text),
+    note: String(data.note ?? ""),
+    noteEn: data.note_en != null ? String(data.note_en).trim() || undefined : undefined,
+    status: data.status as MarketplaceJobRow["status"],
+    assignedWorkerId: data.assigned_worker_id != null ? String(data.assigned_worker_id) : undefined,
+    assignedWorkerName: data.assigned_worker_name != null ? String(data.assigned_worker_name) : undefined,
+    selectedBidId: data.selected_bid_id != null ? String(data.selected_bid_id) : undefined,
+    lat: data.lat != null ? Number(data.lat) : undefined,
+    lng: data.lng != null ? Number(data.lng) : undefined,
+    createdAt: String(data.created_at ?? safeNow()),
+    updatedAt: String(data.updated_at ?? safeNow()),
+    partnerFeeWaitingSince:
+      data.partner_fee_waiting_since != null && String(data.partner_fee_waiting_since).trim() !== ""
+        ? String(data.partner_fee_waiting_since)
+        : undefined,
+    budgetTotal: data.budget_total != null ? Number(data.budget_total) : undefined,
+    publicCode: data.public_code != null ? String(data.public_code).trim() : undefined,
+    paymentStatus: (() => {
+      const ps = String(data.payment_status ?? "");
+      if (
+        ps === "pending_payment" ||
+        ps === "escrow_held" ||
+        ps === "released" ||
+        ps === "none" ||
+        ps === "partner_fee_paid"
+      ) {
+        return ps as MarketplaceJobRow["paymentStatus"];
+      }
+      return undefined;
+    })(),
+  };
+}
 
 export type MarketplaceBidRow = {
   id: string;
   jobId: string;
   workerId: string;
+  /** Ảnh đại diện đối tác chào giá (profiles.avatar_url). */
+  workerAvatarUrl?: string;
   workerName: string;
   workerCity: string;
   quoteAmount: number;
   introMessage: string;
   approved: boolean;
   createdAt: string;
+  /** Phí app đã trừ khi gửi chào giá (20% quote). */
+  appFeePaid?: number;
 };
 
 export type MarketplaceMessageRow = {
@@ -784,6 +880,7 @@ export async function createMarketplaceJob(payload: {
   lng?: number;
   schedule: string;
   note: string;
+  budgetTotal?: number;
 }): Promise<MarketplaceJobRow> {
   const { data, error } = await supabase
     .from("marketplace_job_posts")
@@ -802,39 +899,164 @@ export async function createMarketplaceJob(payload: {
       schedule_text: payload.schedule,
       note: payload.note,
       status: "open",
+      budget_total: payload.budgetTotal ?? null,
+      payment_status: "none",
     })
     .select("*")
     .single();
   if (error || !data) throw error ?? new Error("Không thể tạo công việc.");
 
-  return {
-    id: data.id,
-    customerId: data.customer_id,
-    serviceTitle: data.service_title,
-    providerType:
-      data.provider_type === "photographer"
-        ? "photographer"
-        : data.provider_type === "model"
-          ? "model"
-          : undefined,
-    serviceCategory: data.service_category ?? undefined,
-    customerName: data.customer_name,
-    customerPhone: data.customer_phone,
-    addressLabel: data.address_label,
-    addressDetail: data.address_detail,
-    city: data.city,
-    schedule: data.schedule_text,
-    note: data.note ?? "",
-    status: data.status,
-    assignedWorkerId: data.assigned_worker_id ?? undefined,
-    assignedWorkerName: data.assigned_worker_name ?? undefined,
-    selectedBidId: data.selected_bid_id ?? undefined,
-    lat: data.lat ?? undefined,
-    lng: data.lng ?? undefined,
-    createdAt: data.created_at ?? safeNow(),
-    updatedAt: data.updated_at ?? safeNow(),
-    budgetTotal: data.budget_total != null ? Number(data.budget_total) : undefined,
-  };
+  return mapMarketplaceJobRow(data as Record<string, unknown>);
+}
+
+/** Đăng tin casting không tạm giữ ví khách — có mã đơn 10 ký tự (RPC). */
+export async function publishMarketplaceJobFree(payload: {
+  customerId: string;
+  serviceTitle: string;
+  providerType?: "model" | "photographer";
+  serviceCategory?: string;
+  customerName: string;
+  customerPhone: string;
+  addressLabel: string;
+  addressDetail: string;
+  city: string;
+  lat?: number;
+  lng?: number;
+  schedule: string;
+  note: string;
+  budgetTotal: number;
+}): Promise<MarketplaceJobRow> {
+  const { data, error } = await supabase.rpc("app_marketplace_publish_job_free", {
+    p_customer_id: payload.customerId,
+    p_service_title: payload.serviceTitle,
+    p_provider_type: payload.providerType ?? "",
+    p_service_category: payload.serviceCategory ?? "",
+    p_customer_name: payload.customerName,
+    p_customer_phone: payload.customerPhone,
+    p_address_label: payload.addressLabel,
+    p_address_detail: payload.addressDetail,
+    p_city: payload.city,
+    p_lat: payload.lat ?? null,
+    p_lng: payload.lng ?? null,
+    p_schedule_text: payload.schedule,
+    p_note: payload.note,
+    p_budget_total: payload.budgetTotal,
+  });
+  if (error) throw error;
+  if (!data) throw new Error("Không thể đăng tin.");
+  return mapMarketplaceJobRow(data as Record<string, unknown>);
+}
+
+/** Khách sửa tin casting còn mở (chỉ `status = open`, đúng `customer_id`). */
+export async function updateMarketplaceJobOpen(payload: {
+  jobId: string;
+  customerId: string;
+  serviceTitle: string;
+  providerType?: "model" | "photographer";
+  serviceCategory?: string;
+  customerName: string;
+  customerPhone: string;
+  addressLabel: string;
+  addressDetail: string;
+  city: string;
+  lat?: number;
+  lng?: number;
+  schedule: string;
+  note: string;
+  budgetTotal: number;
+}): Promise<MarketplaceJobRow> {
+  const { data, error } = await supabase
+    .from("marketplace_job_posts")
+    .update({
+      service_title: payload.serviceTitle,
+      provider_type: payload.providerType ?? null,
+      service_category: payload.serviceCategory ?? null,
+      customer_name: payload.customerName,
+      customer_phone: payload.customerPhone,
+      address_label: payload.addressLabel,
+      address_detail: payload.addressDetail,
+      city: payload.city,
+      lat: payload.lat ?? null,
+      lng: payload.lng ?? null,
+      schedule_text: payload.schedule,
+      note: payload.note,
+      budget_total: payload.budgetTotal,
+      service_title_en: null,
+      address_label_en: null,
+      address_detail_en: null,
+      note_en: null,
+    })
+    .eq("id", payload.jobId)
+    .eq("customer_id", payload.customerId)
+    .eq("status", "open")
+    .select("*")
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) {
+    throw new Error("Chỉ có thể sửa tin đang mở và thuộc tài khoản của bạn.");
+  }
+  return mapMarketplaceJobRow(data as Record<string, unknown>);
+}
+
+/** Khách xóa tin đang mở (`open`) — đúng `customer_id`; bid / chat / invoice cascade theo FK. */
+export async function deleteMarketplaceJobOpen(payload: { jobId: string; customerId: string }): Promise<void> {
+  const { data, error } = await supabase
+    .from("marketplace_job_posts")
+    .delete()
+    .eq("id", payload.jobId)
+    .eq("customer_id", payload.customerId)
+    .eq("status", "open")
+    .select("id");
+
+  if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error("Chỉ có thể xóa tin đang mở nhận chào giá và thuộc tài khoản của bạn.");
+  }
+}
+
+/** Thanh toán ngân sách (tạm giữ) rồi đăng tin — có mã đơn 10 ký tự. */
+export async function payEscrowAndPublishMarketplaceJob(payload: {
+  customerId: string;
+  serviceTitle: string;
+  providerType?: "model" | "photographer";
+  serviceCategory?: string;
+  customerName: string;
+  customerPhone: string;
+  addressLabel: string;
+  addressDetail: string;
+  city: string;
+  lat?: number;
+  lng?: number;
+  schedule: string;
+  note: string;
+  budgetTotal: number;
+}): Promise<MarketplaceJobRow> {
+  const { data, error } = await supabase.rpc("app_marketplace_pay_escrow_and_publish", {
+    p_customer_id: payload.customerId,
+    p_service_title: payload.serviceTitle,
+    p_provider_type: payload.providerType ?? "",
+    p_service_category: payload.serviceCategory ?? "",
+    p_customer_name: payload.customerName,
+    p_customer_phone: payload.customerPhone,
+    p_address_label: payload.addressLabel,
+    p_address_detail: payload.addressDetail,
+    p_city: payload.city,
+    p_lat: payload.lat ?? null,
+    p_lng: payload.lng ?? null,
+    p_schedule_text: payload.schedule,
+    p_note: payload.note,
+    p_budget_total: payload.budgetTotal,
+  });
+  if (error) {
+    const msg = String(error.message ?? "");
+    if (msg.includes("insufficient_balance")) {
+      throw new Error("Số dư ví CastNow không đủ. Vui lòng nạp thêm trước khi đăng tin.");
+    }
+    throw error;
+  }
+  if (!data) throw new Error("Không thể đăng tin sau thanh toán.");
+  return mapMarketplaceJobRow(data as Record<string, unknown>);
 }
 
 export async function getMarketplaceSnapshot(params?: { customerId?: string; workerId?: string }) {
@@ -852,6 +1074,27 @@ export async function getMarketplaceSnapshot(params?: { customerId?: string; wor
     : { data: [], error: null as any };
   if (bidsRes.error) throw bidsRes.error;
 
+  const bidsData = (bidsRes.data ?? []) as Record<string, unknown>[];
+  const jobsBase: MarketplaceJobRow[] = jobsData.map((data: Record<string, unknown>) => mapMarketplaceJobRow(data));
+  const profileIdsForAvatars = [
+    ...jobsBase.map((j) => j.customerId),
+    ...bidsData.map((b) => String(b.worker_id ?? "")),
+  ].filter((id) => isUuid(id));
+  const uniqueProfileIds = [...new Set(profileIdsForAvatars)];
+  const avatarByUserId: Record<string, string> = {};
+  if (uniqueProfileIds.length > 0) {
+    const { data: profRows, error: profErr } = await supabase
+      .from("profiles")
+      .select("id, avatar_url")
+      .in("id", uniqueProfileIds);
+    if (!profErr && profRows) {
+      for (const row of profRows as { id: string; avatar_url: string | null }[]) {
+        const url = String(row.avatar_url ?? "").trim();
+        if (url) avatarByUserId[String(row.id)] = url;
+      }
+    }
+  }
+
   const msgRes = jobIds.length
     ? await supabase.from("marketplace_job_messages").select("*").in("job_id", jobIds).order("created_at", { ascending: true })
     : { data: [], error: null as any };
@@ -862,45 +1105,23 @@ export async function getMarketplaceSnapshot(params?: { customerId?: string; wor
     : { data: [], error: null as any };
   if (invRes.error) throw invRes.error;
 
-  const jobs: MarketplaceJobRow[] = jobsData.map((data: any) => ({
-    id: data.id,
-    customerId: data.customer_id,
-    serviceTitle: data.service_title,
-    providerType:
-      data.provider_type === "photographer"
-        ? "photographer"
-        : data.provider_type === "model"
-          ? "model"
-          : undefined,
-    serviceCategory: data.service_category ?? undefined,
-    customerName: data.customer_name,
-    customerPhone: data.customer_phone,
-    addressLabel: data.address_label,
-    addressDetail: data.address_detail,
-    city: data.city,
-    schedule: data.schedule_text,
-    note: data.note ?? "",
-    status: data.status,
-    assignedWorkerId: data.assigned_worker_id ?? undefined,
-    assignedWorkerName: data.assigned_worker_name ?? undefined,
-    selectedBidId: data.selected_bid_id ?? undefined,
-    lat: data.lat ?? undefined,
-    lng: data.lng ?? undefined,
-    createdAt: data.created_at ?? safeNow(),
-    updatedAt: data.updated_at ?? safeNow(),
-    budgetTotal: data.budget_total != null ? Number(data.budget_total) : undefined,
+  const jobs: MarketplaceJobRow[] = jobsBase.map((j) => ({
+    ...j,
+    customerAvatarUrl: j.customerId && avatarByUserId[j.customerId] ? avatarByUserId[j.customerId] : undefined,
   }));
 
-  const bids: MarketplaceBidRow[] = (bidsRes.data ?? []).map((data: any) => ({
+  const bids: MarketplaceBidRow[] = bidsData.map((data: any) => ({
     id: data.id,
     jobId: data.job_id,
     workerId: data.worker_id,
+    workerAvatarUrl: avatarByUserId[String(data.worker_id)] || undefined,
     workerName: data.worker_name,
     workerCity: data.worker_city,
     quoteAmount: Number(data.quote_amount ?? 0),
     introMessage: data.intro_message ?? "",
     approved: Boolean(data.approved),
     createdAt: data.created_at ?? safeNow(),
+    appFeePaid: data.app_fee_paid != null ? Number(data.app_fee_paid) : undefined,
   }));
 
   const messages: MarketplaceMessageRow[] = (msgRes.data ?? []).map((data: any) => ({
@@ -935,32 +1156,30 @@ export async function upsertMarketplaceBid(payload: {
   quoteAmount: number;
   introMessage: string;
 }): Promise<MarketplaceBidRow> {
-  const { data, error } = await supabase
-    .from("marketplace_job_bids")
-    .upsert(
-      {
-        job_id: payload.jobId,
-        worker_id: payload.workerId,
-        worker_name: payload.workerName,
-        worker_city: payload.workerCity,
-        quote_amount: payload.quoteAmount,
-        intro_message: payload.introMessage,
-      },
-      { onConflict: "job_id,worker_id" },
-    )
-    .select("*")
-    .single();
-  if (error || !data) throw error ?? new Error("Không thể gửi báo giá.");
+  const { data, error } = await supabase.rpc("app_marketplace_upsert_bid_with_fee", {
+    p_job_id: payload.jobId,
+    p_worker_id: payload.workerId,
+    p_worker_name: payload.workerName,
+    p_worker_city: payload.workerCity,
+    p_quote_amount: payload.quoteAmount,
+    p_intro_message: payload.introMessage,
+  });
+  if (error) throw error;
+  const row = data as Record<string, unknown> | null;
+  if (!row || typeof row.id !== "string") {
+    throw new Error("Không thể gửi báo giá.");
+  }
   return {
-    id: data.id,
-    jobId: data.job_id,
-    workerId: data.worker_id,
-    workerName: data.worker_name,
-    workerCity: data.worker_city,
-    quoteAmount: Number(data.quote_amount ?? 0),
-    introMessage: data.intro_message ?? "",
-    approved: Boolean(data.approved),
-    createdAt: data.created_at ?? safeNow(),
+    id: row.id as string,
+    jobId: String(row.job_id),
+    workerId: String(row.worker_id),
+    workerName: String(row.worker_name ?? ""),
+    workerCity: String(row.worker_city ?? ""),
+    quoteAmount: Number(row.quote_amount ?? 0),
+    introMessage: String(row.intro_message ?? ""),
+    approved: Boolean(row.approved),
+    createdAt: (row.created_at as string) ?? safeNow(),
+    appFeePaid: row.app_fee_paid != null ? Number(row.app_fee_paid) : undefined,
   };
 }
 
@@ -994,77 +1213,99 @@ export async function createMarketplaceMessage(payload: {
   };
 }
 
-export async function approveMarketplaceBid(params: { jobId: string; bidId: string }): Promise<MarketplaceInvoiceRow> {
-  const bidRes = await supabase.from("marketplace_job_bids").select("*").eq("id", params.bidId).eq("job_id", params.jobId).single();
-  if (bidRes.error || !bidRes.data) throw bidRes.error ?? new Error("Không tìm thấy báo giá.");
-  const bid = bidRes.data;
+/** Khách chọn đối tác — đơn chờ đối tác trả phí 20%% từ ví CastNow. */
+export async function customerSelectMarketplaceBid(params: {
+  jobId: string;
+  customerId: string;
+  bidId: string;
+}): Promise<void> {
+  const { error } = await supabase.rpc("app_marketplace_customer_select_bid", {
+    p_job_id: params.jobId,
+    p_customer_id: params.customerId,
+    p_bid_id: params.bidId,
+  });
+  if (error) throw error;
+}
 
-  const jobRes = await supabase.from("marketplace_job_posts").select("*").eq("id", params.jobId).single();
-  if (jobRes.error || !jobRes.data) throw jobRes.error ?? new Error("Không tìm thấy công việc.");
-  const job = jobRes.data;
+/** Khách huỷ chốt đối tác khi đơn đang chờ ví/phí — chỉ sau 15 phút kể từ lúc chọn (server). */
+export async function customerCancelPartnerMarketplaceSelection(params: {
+  jobId: string;
+  customerId: string;
+}): Promise<void> {
+  const { error } = await supabase.rpc("app_marketplace_customer_cancel_partner_selection", {
+    p_job_id: params.jobId,
+    p_customer_id: params.customerId,
+  });
+  if (error) throw error;
+}
 
-  const updateJob = await supabase
-    .from("marketplace_job_posts")
-    .update({
-      status: "assigned",
-      assigned_worker_id: bid.worker_id,
-      assigned_worker_name: bid.worker_name,
-      selected_bid_id: bid.id,
-    })
-    .eq("id", params.jobId);
-  if (updateJob.error) throw updateJob.error;
+/**
+ * Đối tác được chọn: nếu đã trả đủ 20%% khi chào giá — đơn đầu không bắt sàn ví; từ đơn 2 ví ≥ 300k.
+ * Legacy (chưa trừ phí lúc chào giá): trừ phí tại xác nhận; đơn đầu cho phép âm; từ đơn 2 ví ≥ 300k trước khi trừ.
+ */
+export async function workerConfirmMarketplaceSelectionFee(params: {
+  jobId: string;
+  workerId: string;
+}): Promise<void> {
+  const { error } = await supabase.rpc("app_marketplace_worker_confirm_selection_fee", {
+    p_job_id: params.jobId,
+    p_worker_id: params.workerId,
+  });
+  if (error) throw error;
+}
 
-  const updateBids = await supabase
-    .from("marketplace_job_bids")
-    .update({ approved: false })
-    .eq("job_id", params.jobId);
-  if (updateBids.error) throw updateBids.error;
-
-  const updateSelected = await supabase
-    .from("marketplace_job_bids")
-    .update({ approved: true })
-    .eq("id", params.bidId);
-  if (updateSelected.error) throw updateSelected.error;
-
-  const invoiceRes = await supabase
-    .from("marketplace_job_invoices")
-    .insert({
-      job_id: params.jobId,
-      worker_id: bid.worker_id,
-      customer_name: job.customer_name,
-      worker_name: bid.worker_name,
-      service_title: job.service_title,
-      amount: bid.quote_amount,
-    })
-    .select("*")
-    .single();
-  if (invoiceRes.error || !invoiceRes.data) throw invoiceRes.error ?? new Error("Không thể tạo hóa đơn.");
-
-  const invoice = invoiceRes.data;
-  return {
-    id: invoice.id,
-    jobId: invoice.job_id,
-    workerId: invoice.worker_id,
-    customerName: invoice.customer_name,
-    workerName: invoice.worker_name,
-    serviceTitle: invoice.service_title,
-    amount: Number(invoice.amount ?? 0),
-    createdAt: invoice.created_at ?? safeNow(),
-  };
+/** Đối tác từ chối sau khi được chọn — tin mở lại. */
+export async function workerDeclineMarketplaceSelection(params: {
+  jobId: string;
+  workerId: string;
+}): Promise<void> {
+  const { error } = await supabase.rpc("app_marketplace_worker_decline_selection", {
+    p_job_id: params.jobId,
+    p_worker_id: params.workerId,
+  });
+  if (error) throw error;
 }
 
 let marketplaceRealtimeSubscriptionSeq = 0;
 
+export type MarketplaceRealtimeSubscription = {
+  /** Jobs / bids / invoices đổi — refetch snapshot (đã debounce ở caller). */
+  onBump: () => void;
+  /** Tin chat mới (INSERT) — merge tức thì, không cần refetch cả snapshot. */
+  onMessageInsert?: (msg: MarketplaceMessageRow) => void;
+};
+
 /** Đăng ký Postgres realtime cho marketplace — mỗi lần gọi dùng topic riêng (client Supabase tái dùng topic cũ nếu còn trong pool). */
-export function subscribeMarketplaceChanges(onChange: () => void) {
+export function subscribeMarketplaceChanges(sub: MarketplaceRealtimeSubscription) {
   marketplaceRealtimeSubscriptionSeq += 1;
   const topic = `marketplace-realtime-${marketplaceRealtimeSubscriptionSeq}`;
   const channel = supabase
     .channel(topic)
-    .on("postgres_changes", { event: "*", schema: "public", table: "marketplace_job_posts" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "marketplace_job_bids" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "marketplace_job_messages" }, onChange)
-    .on("postgres_changes", { event: "*", schema: "public", table: "marketplace_job_invoices" }, onChange)
+    .on("postgres_changes", { event: "*", schema: "public", table: "marketplace_job_posts" }, () => sub.onBump())
+    .on("postgres_changes", { event: "*", schema: "public", table: "marketplace_job_bids" }, () => sub.onBump())
+    .on("postgres_changes", { event: "*", schema: "public", table: "marketplace_job_invoices" }, () => sub.onBump())
+    .on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "marketplace_job_messages" },
+      (payload) => {
+        const row = payload.new as Record<string, unknown> | null;
+        if (!row || typeof row.id !== "string") return;
+        const msg: MarketplaceMessageRow = {
+          id: row.id as string,
+          jobId: String(row.job_id ?? ""),
+          workerId: String(row.worker_id ?? ""),
+          senderRole: row.sender_role as "customer" | "worker",
+          senderName: String(row.sender_name ?? ""),
+          text: String(row.message_text ?? ""),
+          createdAt: String(row.created_at ?? safeNow()),
+        };
+        if (sub.onMessageInsert) {
+          sub.onMessageInsert(msg);
+        } else {
+          sub.onBump();
+        }
+      },
+    )
     .subscribe();
 
   return () => {
@@ -1076,17 +1317,19 @@ export async function completeMarketplaceJobAsCustomer(params: { jobId: string; 
   if (!isUuid(params.jobId) || !isUuid(params.customerId)) {
     throw new Error("Thông tin không hợp lệ.");
   }
-  const { data, error } = await supabase
-    .from("marketplace_job_posts")
-    .update({ status: "completed" })
-    .eq("id", params.jobId)
-    .eq("customer_id", params.customerId)
-    .eq("status", "assigned")
-    .select("id")
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) {
-    throw new Error("Chỉ có thể hoàn thành đơn đã chốt thợ và thuộc tài khoản của bạn.");
+  const { error } = await supabase.rpc("app_marketplace_settle_completed_job", {
+    p_job_id: params.jobId,
+    p_customer_id: params.customerId,
+  });
+  if (error) {
+    const msg = String(error.message ?? "");
+    if (msg.includes("invalid_status") || msg.includes("no_assigned")) {
+      throw new Error("Chỉ có thể hoàn thành đơn đã chốt đối tác và thuộc tài khoản của bạn.");
+    }
+    if (msg.includes("invalid_payment_status")) {
+      throw new Error("Trạng thái thanh toán đơn không hợp lệ để hoàn thành.");
+    }
+    throw error;
   }
 }
 
@@ -1122,7 +1365,7 @@ export async function listActivePromotions(): Promise<AppPromotionRow[]> {
   }));
 }
 
-export type CustomerTaskerSummary = {
+export type CustomerPartnerSummary = {
   workerId: string;
   displayName: string;
   phone?: string;
@@ -1130,7 +1373,7 @@ export type CustomerTaskerSummary = {
   linkedAt: string;
 };
 
-export async function listCustomerFavoriteWorkers(customerId: string): Promise<CustomerTaskerSummary[]> {
+export async function listCustomerFavoriteWorkers(customerId: string): Promise<CustomerPartnerSummary[]> {
   if (!isUuid(customerId)) return [];
   const links = await supabase
     .from("customer_tasker_links")
@@ -1158,7 +1401,7 @@ export async function listCustomerFavoriteWorkers(customerId: string): Promise<C
   });
 }
 
-export async function listCustomerBlockedWorkers(customerId: string): Promise<CustomerTaskerSummary[]> {
+export async function listCustomerBlockedWorkers(customerId: string): Promise<CustomerPartnerSummary[]> {
   if (!isUuid(customerId)) return [];
   const links = await supabase
     .from("customer_tasker_links")
@@ -1236,7 +1479,7 @@ export async function removeCustomerBlockedWorker(customerId: string, workerId: 
     .eq("link_type", "blocked");
 }
 
-/** Các khách đã chặn thợ `workerId` — dùng để ẩn việc trong app thợ. */
+/** Các khách đã chặn đối tác `workerId` — dùng để ẩn tin casting trong app đối tác. */
 export async function listCustomerIdsBlockingWorker(workerId: string): Promise<string[]> {
   if (!isUuid(workerId)) return [];
   const { data, error } = await supabase
@@ -1271,6 +1514,175 @@ export async function updateWorkerLiveLocation(payload: {
   );
   if (error) throw error;
   return true;
+}
+
+/** Đồng bộ prefs khu vực casting (phường/xã) lên Supabase — dùng cho notify khớp với lọc trên app. */
+export async function syncPartnerCastingAreaPrefs(
+  workerId: string,
+  prefs: WorkerServiceAreaPersisted,
+): Promise<boolean> {
+  if (!isSupabaseConfigured || !isUuid(workerId)) return false;
+  try {
+    const service_areas = serviceAreaLabelsFromPrefs(prefs);
+    const { error } = await supabase.from("worker_profiles").upsert(
+      {
+        user_id: workerId,
+        partner_casting_area: prefs,
+        service_areas,
+      },
+      { onConflict: "user_id" },
+    );
+    if (error) throw error;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type PartnerPublicProfileData = {
+  displayName: string;
+  avatarUrl?: string;
+  rating: number;
+  totalJobs: number;
+  isVerified: boolean;
+  workPortfolioUrls: string[];
+};
+
+/** Hồ sơ công khai đối tác (khách xem từ chào giá) — profiles + worker_profiles. */
+export async function fetchPartnerPublicProfile(workerId: string): Promise<PartnerPublicProfileData | null> {
+  if (!isSupabaseConfigured || !isUuid(workerId)) return null;
+
+  const rpcRes = await supabase.rpc("app_get_partner_public_profile", { p_worker_id: workerId }).maybeSingle();
+
+  if (!rpcRes.error && rpcRes.data) {
+    const row = rpcRes.data as {
+      display_name?: string;
+      avatar_url?: string;
+      rating?: number | string;
+      total_jobs?: number;
+      is_verified?: boolean;
+      work_portfolio_urls?: string[] | null;
+    };
+    const rawUrls = row.work_portfolio_urls;
+    const workPortfolioUrls = Array.isArray(rawUrls)
+      ? rawUrls.map((u) => String(u).trim()).filter(Boolean)
+      : [];
+    const r = row.rating != null ? Number(row.rating) : 5;
+    const ratingNum = Number.isFinite(r) ? Math.min(5, Math.max(0, r)) : 5;
+    const totalJobs = typeof row.total_jobs === "number" ? row.total_jobs : 0;
+    return {
+      displayName: String(row.display_name ?? "").trim() || "Partner",
+      avatarUrl: String(row.avatar_url ?? "").trim() || undefined,
+      rating: ratingNum,
+      totalJobs,
+      isVerified: !!row.is_verified,
+      workPortfolioUrls,
+    };
+  }
+
+  if (rpcRes.error && !isPostgrestRpcMissingError(rpcRes.error)) {
+    throw rpcRes.error;
+  }
+
+  const profRes = await supabase
+    .from("profiles")
+    .select("full_name, avatar_url")
+    .eq("id", workerId)
+    .maybeSingle();
+  if (profRes.error) throw profRes.error;
+  const p = profRes.data as { full_name?: string; avatar_url?: string } | null;
+  if (!p) return null;
+
+  const wpRes = await supabase
+    .from("worker_profiles")
+    .select("rating, total_jobs, is_verified, work_portfolio_urls")
+    .eq("user_id", workerId)
+    .maybeSingle();
+
+  let workPortfolioUrls: string[] = [];
+  let ratingNum = 5;
+  let totalJobs = 0;
+  let isVerified = false;
+
+  if (!wpRes.error && wpRes.data) {
+    const wp = wpRes.data as {
+      rating?: number | string;
+      total_jobs?: number;
+      is_verified?: boolean;
+      work_portfolio_urls?: string[] | null;
+    };
+    const rawUrls = wp.work_portfolio_urls;
+    workPortfolioUrls = Array.isArray(rawUrls)
+      ? rawUrls.map((u) => String(u).trim()).filter(Boolean)
+      : [];
+    const r = wp.rating != null ? Number(wp.rating) : 5;
+    ratingNum = Number.isFinite(r) ? Math.min(5, Math.max(0, r)) : 5;
+    totalJobs = typeof wp.total_jobs === "number" ? wp.total_jobs : 0;
+    isVerified = !!wp.is_verified;
+  }
+
+  return {
+    displayName: (p.full_name as string)?.trim() || "Partner",
+    avatarUrl: (p.avatar_url as string)?.trim() || undefined,
+    rating: ratingNum,
+    totalJobs,
+    isVerified,
+    workPortfolioUrls,
+  };
+}
+
+/** Lưu album ảnh công việc (đối tác tự cập nhật). */
+export async function updateWorkerWorkPortfolio(workerId: string, urls: string[]): Promise<void> {
+  if (!isSupabaseConfigured || !isUuid(workerId)) {
+    throw new Error("Thông tin không hợp lệ.");
+  }
+  const cleaned = urls.map((u) => String(u).trim()).filter(Boolean);
+  const rpcRes = await supabase.rpc("app_update_worker_work_portfolio", {
+    p_user_id: workerId,
+    p_urls: cleaned,
+  });
+  if (!rpcRes.error) return;
+  if (!isPostgrestRpcMissingError(rpcRes.error)) throw rpcRes.error;
+
+  const { error } = await supabase.from("worker_profiles").upsert(
+    {
+      user_id: workerId,
+      work_portfolio_urls: cleaned,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "user_id" },
+  );
+  if (error) throw error;
+}
+
+/** Phiếu hỗ trợ Partner — RPC `app_create_partner_support_ticket` (anon / custom phone auth). */
+export async function createPartnerSupportTicket(input: {
+  userId: string;
+  body: string;
+  appLocale?: string;
+}): Promise<string> {
+  if (!isSupabaseConfigured || !isUuid(input.userId)) {
+    throw new Error("Thông tin tài khoản không hợp lệ.");
+  }
+  const body = String(input.body ?? "").trim();
+  if (body.length < 10) {
+    throw new Error("body_too_short");
+  }
+  const { data, error } = await supabase.rpc("app_create_partner_support_ticket", {
+    p_user_id: input.userId,
+    p_body: body,
+    p_locale: input.appLocale?.trim() || null,
+  });
+  if (error) {
+    if (isPostgrestRpcMissingError(error)) {
+      throw new Error("rpc_missing_partner_support_ticket");
+    }
+    throw error;
+  }
+  if (data == null || String(data).trim() === "") {
+    throw new Error("ticket_create_failed");
+  }
+  return String(data);
 }
 
 // ---------------------------

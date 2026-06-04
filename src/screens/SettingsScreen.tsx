@@ -5,6 +5,8 @@ import React, { useCallback } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../contexts/LocaleContext";
+import { localeDisplayName } from "../i18n/translate";
 import { useUser } from "../contexts/UserContext";
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
 
@@ -49,6 +51,7 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const { user, logout } = useUser();
+  const { locale, t } = useLocale();
 
   useFocusEffect(
     useCallback(() => {
@@ -59,22 +62,24 @@ export default function SettingsScreen() {
   );
 
   const onCountry = () => {
-    Alert.alert("Quốc gia / Lãnh thổ", "Hiện tại ứng dụng chỉ hỗ trợ Việt Nam.", [{ text: "Đóng" }]);
+    Alert.alert(t("settings.countryAlertTitle"), t("settings.countryAlertMsg"), [
+      { text: t("common.close") },
+    ]);
   };
 
   const onLanguage = () => {
-    Alert.alert("Ngôn ngữ", "Hiện chỉ có Tiếng Việt.", [{ text: "Đóng" }]);
+    navigation.navigate("LanguageSelect");
   };
 
   const onLogout = () => {
     if (!user?.authUid) {
-      Alert.alert("CastNow", "Bạn chưa đăng nhập.");
+      Alert.alert(t("common.castnow"), t("settings.notLoggedIn"));
       return;
     }
-    Alert.alert("Đăng xuất", "Bạn có chắc muốn đăng xuất?", [
-      { text: "Hủy", style: "cancel" },
+    Alert.alert(t("settings.logoutConfirmTitle"), t("settings.logoutConfirmMsg"), [
+      { text: t("common.cancel"), style: "cancel" },
       {
-        text: "Đăng xuất",
+        text: t("settings.logout"),
         style: "destructive",
         onPress: () => {
           logout().catch(() => {});
@@ -90,7 +95,7 @@ export default function SettingsScreen() {
         <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.backBtn}>
           <Ionicons name="arrow-back" size={24} color={C.label} />
         </Pressable>
-        <Text style={styles.headerTitle}>Cài đặt</Text>
+        <Text style={styles.headerTitle}>{t("settings.title")}</Text>
       </View>
 
       <ScrollView
@@ -100,13 +105,13 @@ export default function SettingsScreen() {
         <View style={styles.card}>
           <SettingsRow
             icon={<MaterialCommunityIcons name="flag-outline" size={22} color={C.accent} />}
-            label="Quốc gia/ Lãnh thổ"
+            label={t("settings.country")}
             value={
               <View style={styles.valueRow}>
                 <Text style={styles.flagEmoji} allowFontScaling={false}>
                   🇻🇳
                 </Text>
-                <Text style={styles.valueText}>Việt Nam</Text>
+                <Text style={styles.valueText}>{t("settings.countryValue")}</Text>
               </View>
             }
             onPress={onCountry}
@@ -114,14 +119,14 @@ export default function SettingsScreen() {
           />
           <SettingsRow
             icon={<MaterialCommunityIcons name="translate" size={22} color={C.accent} />}
-            label="Ngôn ngữ"
-            value={<Text style={styles.valueText}>Tiếng Việt</Text>}
+            label={t("settings.language")}
+            value={<Text style={styles.valueText}>{localeDisplayName(locale, locale)}</Text>}
             onPress={onLanguage}
             isLast={false}
           />
           <SettingsRow
             icon={<MaterialCommunityIcons name="door-open" size={22} color={C.accent} />}
-            label="Đăng xuất"
+            label={t("settings.logout")}
             showChevron={false}
             onPress={onLogout}
             isLast

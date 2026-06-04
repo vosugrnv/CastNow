@@ -1,9 +1,9 @@
 /**
- * Đồng bộ với `app_marketplace_worker_confirm_selection_fee` (migration 032) và `app_marketplace_upsert_bid_with_fee`.
+ * Đồng bộ với `app_marketplace_worker_confirm_selection_fee` + `app_marketplace_try_auto_assign_partner_fee` (migration 033) và `app_marketplace_upsert_bid_with_fee`.
  * Đếm đơn đã chốt: `marketplace_job_invoices` theo worker_id.
  */
 
-/** Đơn casting thứ 2 trở đi: ví tối thiểu trước khi xác nhận nhận việc (khi RPC trừ phí 20%). */
+/** Đơn casting thứ 2 trở đi: ví phải có available_balance ≥ ngưỡng này trước khi trừ phí 20% (tự động khi khách chọn hoặc khi bấm xác nhận). */
 export const MARKETPLACE_PARTNER_ACCEPT_GATE_VND = 300_000;
 
 /** @deprecated Dùng MARKETPLACE_PARTNER_ACCEPT_GATE_VND. */
@@ -15,8 +15,8 @@ export function marketplaceBidAppFeeVnd(quoteAmount: number): number {
 }
 
 /**
- * Số dư tối thiểu trước khi **xác nhận nhận việc** (bước trừ phí): đơn đầu 0, từ đơn 2 là 300k.
- * Gửi chào giá không còn kiểm tra ví (migration 032).
+ * Số dư tối thiểu trước khi hệ thống **trừ phí 20%** (tự động khi khách chọn hoặc khi xác nhận thủ công): đơn đầu 0, từ đơn 2 là ≥300k.
+ * Gửi chào giá không trừ ví (migration 032).
  */
 export function marketplaceMinWalletToConfirmSelectionVnd(partnerPaidCastingCount: number): number {
   return partnerPaidCastingCount > 0 ? MARKETPLACE_PARTNER_ACCEPT_GATE_VND : 0;

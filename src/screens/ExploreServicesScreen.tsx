@@ -15,6 +15,9 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import CastNowServiceTile from "../components/CastNowServiceTile";
 import { useFavoriteServices } from "../contexts/FavoriteServicesContext";
+import { useLocale } from "../contexts/LocaleContext";
+import { useLoginPrompt } from "../contexts/LoginPromptContext";
+import { useUser } from "../contexts/UserContext";
 import {
   CASTNOW_HOME_MAX_SLOTS,
   CASTNOW_SERVICE_GROUPS,
@@ -22,7 +25,9 @@ import {
   castnowServiceById,
   type CastNowServiceItem,
 } from "../data/castnowServices";
+import { EXPLORE_GROUP_KEYS, getExploreGroupTitle, getServiceTitle } from "../i18n/services";
 import type { HomeStackParamList } from "../navigation/HomeStack";
+import { canOpenBookingFlow } from "../lib/bookingAuthGate";
 
 function resolveFavoriteItems(ids: string[]): CastNowServiceItem[] {
   const map = new Map(CASTNOW_SERVICES.map((s) => [s.id, s]));
@@ -32,6 +37,9 @@ function resolveFavoriteItems(ids: string[]): CastNowServiceItem[] {
 export default function ExploreServicesScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<HomeStackParamList>>();
   const insets = useSafeAreaInsets();
+  const { t, locale } = useLocale();
+  const { user } = useUser();
+  const { requestLogin } = useLoginPrompt();
   const { favoriteIds, addFavorite, removeFavorite, moveFavorite } = useFavoriteServices();
 
   const [reorderMode, setReorderMode] = useState(false);
@@ -40,7 +48,11 @@ export default function ExploreServicesScreen() {
   const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
   const handleBack = useCallback(() => {
-    navigation.goBack();
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    navigation.navigate("HomeMain");
   }, [navigation]);
 
   useFocusEffect(
@@ -55,11 +67,16 @@ export default function ExploreServicesScreen() {
 
   const pickService = useCallback(
     (item: CastNowServiceItem) => {
+      if (!canOpenBookingFlow(user)) {
+        requestLogin();
+        return;
+      }
+      const title = getServiceTitle(locale, item.id, item.title);
       navigation.navigate("BookingFlow", {
-        selectedService: { id: item.id, title: item.title },
+        selectedService: { id: item.id, title },
       });
     },
-    [navigation],
+    [navigation, locale, requestLogin, user],
   );
 
   const bottomPad = 28 + Math.max(insets.bottom, 12);
@@ -70,7 +87,7 @@ export default function ExploreServicesScreen() {
         <TouchableOpacity style={styles.backBtn} onPress={handleBack} activeOpacity={0.8}>
           <Ionicons name="arrow-back" size={24} color="#1C1C1E" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Khám phá CastNow</Text>
+        <Text style={styles.headerTitle}>{t("explore.title")}</Text>
         <View style={styles.headerRight} />
       </View>
 
@@ -80,9 +97,9 @@ export default function ExploreServicesScreen() {
       >
         <View style={[styles.sectionShell, styles.sectionMargin]}>
           <View style={styles.favTitleRow}>
-            <Text style={styles.sectionHeading}>Hạng mục yêu thích</Text>
+            <Text style={styles.sectionHeading}>{t("explore.favoritesSection")}</Text>
             <TouchableOpacity style={styles.cancelPill} onPress={handleBack} activeOpacity={0.85}>
-              <Text style={styles.cancelPillText}>Hủy</Text>
+              <Text style={styles.cancelPillText}>{t("common.cancel")}</Text>
             </TouchableOpacity>
           </View>
 
@@ -91,22 +108,20 @@ export default function ExploreServicesScreen() {
             style={styles.reorderLinkWrap}
             onPress={() => setReorderMode((v) => !v)}
           >
-            <Text style={styles.reorderLink}>{reorderMode ? "Xong" : "Sắp xếp"}</Text>
+            <Text style={styles.reorderLink}>
+              {reorderMode ? t("explore.done") : t("explore.reorder")}
+            </Text>
           </TouchableOpacity>
 
           <View style={styles.hintBanner}>
             <Text style={styles.hintText}>
-              Các hạng mục này hiển thị trên trang chủ (tối đa {CASTNOW_HOME_MAX_SLOTS}). Nhấn (−) để gỡ.
-              {reorderMode
-                ? " Dùng mũi tên để đổi thứ tự."
-                : " Chọn «Sắp xếp» để đổi vị trí."}
+              {t("explore.favoritesHint", { max: CASTNOW_HOME_MAX_SLOTS })}
+              {reorderMode ? t("explore.favoritesHintReorderOn") : t("explore.favoritesHintReorderOff")}
             </Text>
           </View>
 
           {favoriteItems.length === 0 ? (
-            <Text style={styles.emptyFavorites}>
-              Chưa có hạng mục trên trang chủ. Chọn nút (+) ở phần «Thêm hạng mục» để thêm.
-            </Text>
+            <Text style={styles.emptyFavorites}>{t("explore.favoritesEmpty")}</Text>
           ) : (
             <View style={styles.grid}>
               {favoriteItems.map((item, index) => (
@@ -144,6 +159,7 @@ export default function ExploreServicesScreen() {
                   ) : null}
                   <CastNowServiceTile
                     item={item}
+                    title={getServiceTitle(locale, item.id, item.title)}
                     fillColumn
                     badge="minus"
                     onBadgePress={() => removeFavorite(item.id)}
@@ -156,9 +172,10 @@ export default function ExploreServicesScreen() {
         </View>
 
         <View style={[styles.sectionShell, styles.sectionMarginBottom]}>
-          <Text style={[styles.sectionHeading, styles.otherHeading]}>Thêm hạng mục</Text>
+          <Text style={[styles.sectionHeading, styles.otherHeading]}>{t("explore.addSection")}</Text>
 
-          {CASTNOW_SERVICE_GROUPS.map((group) => {
+          {CASTNOW_SERVICE_GROUPS.map((group, groupIndex) => {
+            const groupKey = EXPLORE_GROUP_KEYS[groupIndex] ?? "space";
             const items = group.serviceIds
               .filter((id) => !favSet.has(id))
               .map((id) => castnowServiceById(id))
@@ -168,12 +185,15 @@ export default function ExploreServicesScreen() {
 
             return (
               <View key={group.title} style={styles.subgroupBlock}>
-                <Text style={styles.subgroupTitle}>{group.title}</Text>
+                <Text style={styles.subgroupTitle}>
+                  {getExploreGroupTitle(locale, groupKey, group.title)}
+                </Text>
                 <View style={styles.grid}>
                   {items.map((item) => (
                     <CastNowServiceTile
                       key={item.id}
                       item={item}
+                      title={getServiceTitle(locale, item.id, item.title)}
                       badge="plus"
                       onBadgePress={() => addFavorite(item.id)}
                       onPress={() => pickService(item)}

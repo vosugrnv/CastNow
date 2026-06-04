@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -11,14 +11,25 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useCustomerChatRead } from "../contexts/CustomerChatReadContext";
+import { useLocale } from "../contexts/LocaleContext";
+import {
+  canonicalJobIdForCustomerWorker,
+  jobBelongsToCustomer,
+  messagesForCustomerWorkerThread,
+} from "../lib/marketplacePairChat";
 import { useMarketplace } from "../contexts/MarketplaceContext";
 import { useUser } from "../contexts/UserContext";
-import { castnowCustomer as C } from "../theme/customerTheme";
+import {
+  workerColors as W,
+  workerRadius,
+  workerShadowSoft,
+} from "../theme/workerTheme";
 
 type Props = {
-  jobId: string;
   workerId: string;
   onBack: () => void;
 };
@@ -41,324 +52,339 @@ function formatVnd(value: number): string {
   return `${Math.round(value).toLocaleString("vi-VN")} đ`;
 }
 
-export default function CustomerChatRoomScreen({
-  jobId,
-  workerId,
-  onBack,
-}: Props) {
+/** Phòng chat khách–đối tác, giao diện cùng khối với `WorkerChatRoomContent` (teal + khung chat). */
+export default function CustomerChatRoomScreen({ workerId, onBack }: Props) {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const { user } = useUser();
-  const { jobs, bids, messages, sendMessage } = useMarketplace();
+  const { markThreadReadThrough } = useCustomerChatRead();
+  const { jobs, bids, messages, sendMessage, refreshMarketplaceRemote } = useMarketplace();
+  const pullAtRef = useRef(0);
 
-  const job = useMemo(() => jobs.find((item) => item.id === jobId), [jobs, jobId]);
-  const bid = useMemo(
-    () => bids.find((b) => b.jobId === jobId && b.workerId === workerId),
-    [bids, jobId, workerId],
+  useFocusEffect(
+    useCallback(() => {
+      const now = Date.now();
+      if (now - pullAtRef.current >= 2000) {
+        pullAtRef.current = now;
+        void refreshMarketplaceRemote();
+      }
+    }, [refreshMarketplaceRemote]),
+  );
+
+  const customerId = user?.authUid?.trim() ?? "";
+  const customerDisplayName = user?.displayName?.trim();
+  const customerPhone = user?.phoneNumber?.trim();
+
+  const myJobIds = useMemo(
+    () =>
+      new Set(
+        jobs
+          .filter((j) => jobBelongsToCustomer(j, customerId, customerDisplayName, customerPhone))
+          .map((j) => j.id),
+      ),
+    [jobs, customerId, customerDisplayName, customerPhone],
+  );
+
+  const workerBids = useMemo(
+    () =>
+      bids
+        .filter((b) => b.workerId === workerId && myJobIds.has(b.jobId))
+        .slice()
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [bids, workerId, myJobIds],
+  );
+
+  const bid = workerBids[0];
+
+  const canonicalJobId = useMemo(
+    () =>
+      customerId
+        ? canonicalJobIdForCustomerWorker(
+            jobs,
+            bids,
+            customerId,
+            customerDisplayName,
+            workerId,
+            customerPhone,
+          )
+        : null,
+    [jobs, bids, customerId, customerDisplayName, customerPhone, workerId],
   );
 
   const conversationMessages = useMemo(
     () =>
-      messages
-        .filter((msg) => msg.jobId === jobId && msg.workerId === workerId)
-        .slice()
-        .sort(
-          (a, b) =>
-            new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-        ),
-    [messages, jobId, workerId],
+      customerId
+        ? messagesForCustomerWorkerThread(
+            messages,
+            jobs,
+            bids,
+            customerId,
+            customerDisplayName,
+            workerId,
+            customerPhone,
+          )
+        : [],
+    [messages, jobs, bids, customerId, customerDisplayName, customerPhone, workerId],
   );
 
-  // Tên thợ: ưu tiên từ bid, fallback message worker, cuối cùng là "Đối tác"
+  useEffect(() => {
+    if (!customerId) return;
+    const readThroughIso =
+      conversationMessages.length > 0
+        ? new Date(
+            Math.max(
+              ...conversationMessages.map((m) => new Date(m.createdAt).getTime()),
+            ),
+          ).toISOString()
+        : new Date().toISOString();
+    markThreadReadThrough(customerId, workerId, readThroughIso);
+  }, [customerId, workerId, conversationMessages, markThreadReadThrough]);
+
   const workerName = useMemo(() => {
     if (bid?.workerName?.trim()) return bid.workerName.trim();
     const fromMsg = conversationMessages.find((m) => m.senderRole === "worker");
     if (fromMsg?.senderName?.trim()) return fromMsg.senderName.trim();
-    return "Đối tác";
-  }, [bid, conversationMessages]);
+    return t("chat.partnerFallback");
+  }, [bid, conversationMessages, t]);
 
-  const customerName = (user?.displayName ?? "").trim() || "Khách hàng";
+  const customerName = (user?.displayName ?? "").trim() || t("activity.customerFallback");
 
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<ScrollView | null>(null);
 
   useEffect(() => {
-    // Cuộn xuống cuối khi có tin nhắn mới
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       scrollRef.current?.scrollToEnd({ animated: true });
     }, 50);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [conversationMessages.length]);
 
-  const canSend = draft.trim().length > 0 && !!user?.authUid;
+  const canSend = draft.trim().length > 0 && !!user?.authUid && !!canonicalJobId;
 
   const onSend = async () => {
     const text = draft.trim();
-    if (!text || !user?.authUid) return;
+    if (!text || !user?.authUid || !canonicalJobId) return;
     setDraft("");
     try {
       await sendMessage({
-        jobId,
+        jobId: canonicalJobId,
         workerId,
         senderRole: "customer",
         senderName: customerName,
         text,
       });
     } catch {
-      // optimistic — đã thêm vào state local rồi
+      // optimistic
     }
   };
+
+  const tabBarReserve = Math.max(insets.bottom, 8) + 88;
 
   return (
     <KeyboardAvoidingView
       style={styles.safe}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 16 : 0}
+      keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 52 : 0}
     >
       <LinearGradient
-        colors={[C.gradientStart, C.gradientMid, C.gradientEnd]}
+        colors={[W.primaryDeep, W.primary]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.hero, { paddingTop: insets.top + 12 }]}
+        style={[styles.hero, { paddingTop: insets.top + 18 }]}
       >
-        <View style={styles.heroRow}>
+        <View style={styles.heroTopRow}>
           <Pressable
+            style={styles.heroBackBtn}
             onPress={onBack}
-            hitSlop={12}
+            hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-            style={styles.backBtn}
+            accessibilityLabel={t("worker.chat.backA11y")}
           >
-            <Ionicons name="chevron-back" size={26} color="#FFFFFF" />
+            <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
           </Pressable>
-
-          <View style={styles.heroAvatar}>
-            <Text style={styles.heroAvatarText}>{getInitials(workerName)}</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.heroTitle}>{t("worker.chat.title")}</Text>
           </View>
-
-          <View style={styles.heroTextWrap}>
-            <Text style={styles.heroName} numberOfLines={1}>
-              {workerName}
-            </Text>
-            <Text style={styles.heroSub} numberOfLines={1}>
-              {job?.serviceTitle ?? "Tin việc"}
-            </Text>
-          </View>
-
-          <View style={styles.heroPlaceholder} />
         </View>
-
-        {bid ? (
-          <View style={styles.heroBidPill}>
-            <Ionicons name="pricetag" size={12} color="#FFFFFF" />
-            <Text style={styles.heroBidText}>
-              Báo giá: {formatVnd(bid.quoteAmount)}
-            </Text>
-          </View>
-        ) : null}
       </LinearGradient>
 
-      <ScrollView
-        ref={scrollRef}
-        style={styles.messagesList}
-        contentContainerStyle={styles.messagesContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {conversationMessages.length === 0 ? (
-          <View style={styles.welcomeCard}>
-            <Ionicons name="chatbubbles" size={28} color={C.primary} />
-            <Text style={styles.welcomeTitle}>Bắt đầu trò chuyện</Text>
-            <Text style={styles.welcomeSub}>
-              Trao đổi cụ thể về yêu cầu công việc, thời gian, địa điểm với{" "}
-              {workerName} trước khi chốt báo giá.
-            </Text>
-            {bid?.introMessage ? (
-              <View style={styles.welcomeBidBox}>
-                <Text style={styles.welcomeBidLabel}>Lời chào từ đối tác</Text>
-                <Text style={styles.welcomeBidText}>{bid.introMessage}</Text>
-              </View>
-            ) : null}
+      <View style={[styles.body, { paddingBottom: tabBarReserve }]}>
+        <View style={[styles.chatPane, workerShadowSoft]}>
+          <View style={styles.chatHeader}>
+            <View style={styles.chatHeaderAvatar}>
+              <Text style={styles.chatHeaderAvatarText}>{getInitials(workerName)}</Text>
+            </View>
+            <View style={styles.chatHeaderText}>
+              <Text style={styles.chatHeaderName} numberOfLines={1}>
+                {workerName}
+              </Text>
+            </View>
           </View>
-        ) : (
-          conversationMessages.map((msg) => {
-            const mine = msg.senderRole === "customer";
-            return (
-              <View
-                key={msg.id}
-                style={[styles.msgRow, mine && styles.msgRowMine]}
-              >
-                <View style={[styles.bubble, mine && styles.bubbleMine]}>
-                  <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
-                    {msg.text}
-                  </Text>
-                  <Text
-                    style={[styles.bubbleTime, mine && styles.bubbleTimeMine]}
-                  >
-                    {formatTime(msg.createdAt)}
-                  </Text>
-                </View>
-              </View>
-            );
-          })
-        )}
-      </ScrollView>
 
-      <View
-        style={[
-          styles.composer,
-          { paddingBottom: Math.max(insets.bottom, 8) + 8 },
-        ]}
-      >
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Nhập tin nhắn..."
-          placeholderTextColor={C.textMuted}
-          style={styles.composerInput}
-          multiline
-          maxLength={2000}
-        />
-        <Pressable
-          style={[
-            styles.sendBtn,
-            !canSend && styles.sendBtnDisabled,
-          ]}
-          onPress={onSend}
-          disabled={!canSend}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel="Gửi tin nhắn"
-          accessibilityState={{ disabled: !canSend }}
-        >
-          <Ionicons name="send" size={18} color="#FFFFFF" />
-        </Pressable>
+          {bid ? (
+            <View style={styles.quoteRow}>
+              <Ionicons name="pricetag" size={14} color={W.primary} />
+              <Text style={styles.quoteText}>
+                {t("chat.room.quote", { amount: formatVnd(bid.quoteAmount) })}
+              </Text>
+            </View>
+          ) : null}
+
+          <ScrollView
+            ref={scrollRef}
+            style={styles.messagesList}
+            contentContainerStyle={styles.messagesContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {conversationMessages.length === 0 ? (
+              <View style={styles.welcomeMinimal}>
+                {bid?.introMessage?.trim() ? (
+                  <Text style={styles.welcomeIntro}>{bid.introMessage.trim()}</Text>
+                ) : (
+                  <Text style={styles.welcomeShort}>{t("chat.room.emptyPrompt")}</Text>
+                )}
+              </View>
+            ) : (
+              conversationMessages.map((msg) => {
+                const mine = msg.senderRole === "customer";
+                return (
+                  <View key={msg.id} style={[styles.msgRow, mine && styles.msgRowMine]}>
+                    <View style={[styles.bubble, mine && styles.bubbleMine]}>
+                      <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>{msg.text}</Text>
+                      <Text style={[styles.bubbleTime, mine && styles.bubbleTimeMine]}>
+                        {formatTime(msg.createdAt)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </ScrollView>
+
+          <View style={styles.composer}>
+            <Pressable style={styles.composerAdd} hitSlop={8}>
+              <Ionicons name="add" size={20} color={W.primary} />
+            </Pressable>
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder={t("chat.room.inputPlaceholder")}
+              placeholderTextColor={W.textSubtle}
+              style={styles.composerInput}
+              multiline
+              maxLength={2000}
+            />
+            <Pressable
+              style={[styles.composerSend, !canSend && styles.composerSendDisabled]}
+              onPress={onSend}
+              disabled={!canSend}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t("chat.room.a11ySend")}
+              accessibilityState={{ disabled: !canSend }}
+            >
+              <Ionicons name="send" size={18} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        </View>
       </View>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: C.canvas },
-
+  safe: { flex: 1, backgroundColor: W.bg },
   hero: {
-    paddingHorizontal: 12,
-    paddingBottom: 14,
-    borderBottomLeftRadius: 22,
-    borderBottomRightRadius: 22,
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
   },
-  heroRow: {
+  heroTopRow: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+    alignItems: "flex-start",
+    gap: 10,
   },
-  backBtn: {
+  heroBackBtn: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
     backgroundColor: "rgba(255,255,255,0.18)",
-  },
-  heroAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "rgba(255,255,255,0.22)",
     alignItems: "center",
     justifyContent: "center",
-  },
-  heroAvatarText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  heroTextWrap: { flex: 1, minWidth: 0 },
-  heroName: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "800",
-    letterSpacing: -0.2,
-  },
-  heroSub: {
     marginTop: 2,
-    color: "rgba(255,255,255,0.88)",
-    fontSize: 11,
-    fontWeight: "600",
   },
-  heroPlaceholder: { width: 40, height: 40 },
-  heroBidPill: {
-    alignSelf: "flex-start",
-    marginTop: 10,
+  heroTitle: { color: "#FFFFFF", fontSize: 22, fontWeight: "800", letterSpacing: -0.3 },
+  body: {
+    flex: 1,
+    minHeight: 0,
+    paddingTop: 14,
+    paddingHorizontal: 16,
+  },
+  chatPane: {
+    flex: 1,
+    minHeight: 0,
+    backgroundColor: W.surface,
+    borderRadius: workerRadius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: W.border,
+    overflow: "hidden",
+  },
+  chatHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.28)",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: W.divider,
   },
-  heroBidText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "800",
-  },
-
-  messagesList: { flex: 1 },
-  messagesContent: {
-    padding: 14,
-    gap: 8,
-    flexGrow: 1,
-  },
-
-  welcomeCard: {
-    alignSelf: "center",
-    width: "100%",
-    maxWidth: 420,
-    marginTop: 24,
-    padding: 18,
-    backgroundColor: C.card,
+  chatHeaderAvatar: {
+    width: 36,
+    height: 36,
     borderRadius: 18,
+    backgroundColor: W.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatHeaderAvatarText: { color: W.primaryDeep, fontSize: 12, fontWeight: "800" },
+  chatHeaderText: { flex: 1, minWidth: 0 },
+  chatHeaderName: { color: W.text, fontSize: 15, fontWeight: "800" },
+  quoteRow: {
+    flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: W.divider,
+    backgroundColor: W.surfaceAlt,
   },
-  welcomeTitle: {
-    marginTop: 4,
-    fontSize: 16,
-    fontWeight: "800",
-    color: C.text,
-    textAlign: "center",
-  },
-  welcomeSub: {
-    fontSize: 13,
-    color: C.textMuted,
-    lineHeight: 19,
-    textAlign: "center",
-  },
-  welcomeBidBox: {
-    marginTop: 12,
+  quoteText: { color: W.text, fontSize: 12, fontWeight: "700", flex: 1 },
+  messagesList: { flex: 1 },
+  messagesContent: { padding: 14, gap: 8, flexGrow: 1, paddingBottom: 20 },
+  welcomeMinimal: {
     alignSelf: "stretch",
-    padding: 12,
+    marginTop: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    backgroundColor: W.surfaceAlt,
     borderRadius: 12,
-    backgroundColor: C.primarySoft,
-    borderWidth: 1,
-    borderColor: "rgba(99,102,241,0.25)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: W.border,
   },
-  welcomeBidLabel: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: C.primaryDeep,
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-    marginBottom: 4,
-  },
-  welcomeBidText: {
+  welcomeShort: {
     fontSize: 13,
-    color: C.text,
-    lineHeight: 19,
+    color: W.textMuted,
+    textAlign: "center",
+    lineHeight: 18,
   },
-
+  welcomeIntro: {
+    fontSize: 14,
+    color: W.text,
+    lineHeight: 20,
+  },
   msgRow: { alignItems: "flex-start" },
   msgRowMine: { alignItems: "flex-end" },
   bubble: {
@@ -368,47 +394,51 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
   },
-  bubbleMine: { backgroundColor: C.primary },
-  bubbleText: { color: C.text, fontSize: 15, lineHeight: 21 },
+  bubbleMine: { backgroundColor: W.primary },
+  bubbleText: { color: W.text, fontSize: 15, lineHeight: 21 },
   bubbleTextMine: { color: "#FFFFFF" },
-  bubbleTime: {
-    marginTop: 3,
-    color: C.textMuted,
-    fontSize: 10,
-    fontWeight: "600",
-  },
-  bubbleTimeMine: { color: "rgba(255,255,255,0.85)" },
-
+  bubbleTime: { marginTop: 2, color: W.textMuted, fontSize: 9, fontWeight: "600" },
+  bubbleTimeMine: { color: "rgba(255,255,255,0.8)" },
   composer: {
     flexDirection: "row",
     alignItems: "flex-end",
     gap: 8,
-    paddingHorizontal: 12,
-    paddingTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: C.sep,
-    backgroundColor: C.card,
+    borderTopColor: W.divider,
+    backgroundColor: W.surface,
+  },
+  composerAdd: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: W.primaryFaint,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 2,
   },
   composerInput: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 40,
     maxHeight: 120,
-    borderRadius: 22,
-    backgroundColor: C.canvas,
+    borderRadius: 20,
+    backgroundColor: W.surfaceAlt,
     paddingHorizontal: 14,
-    paddingTop: Platform.OS === "ios" ? 11 : 8,
-    paddingBottom: Platform.OS === "ios" ? 11 : 8,
-    color: C.text,
+    paddingTop: Platform.OS === "ios" ? 10 : 8,
+    paddingBottom: Platform.OS === "ios" ? 10 : 8,
+    color: W.text,
     fontSize: 15,
     fontWeight: "500",
   },
-  sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: C.primary,
+  composerSend: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: W.primary,
     alignItems: "center",
     justifyContent: "center",
+    marginBottom: 2,
   },
-  sendBtnDisabled: { backgroundColor: C.primaryLight, opacity: 0.7 },
+  composerSendDisabled: { backgroundColor: W.primarySoft },
 });

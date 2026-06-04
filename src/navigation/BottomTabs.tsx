@@ -3,11 +3,13 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { getFocusedRouteNameFromRoute } from "@react-navigation/native";
 
 import CustomBottomTabBar from "../components/CustomBottomTabBar";
-import ActivityScreen from "../screens/ActivityScreen";
+import ActivityTabScreen from "../screens/ActivityTabScreen";
 import CommunityScreen from "../screens/CommunityScreen";
 import AccountStack from "./AccountStack";
 import HomeStack from "./HomeStack";
 import AIAssistantScreen from "../screens/AIAssistantScreen";
+import { useUser } from "../contexts/UserContext";
+import { canOpenBookingFlow } from "../lib/bookingAuthGate";
 
 const Tab = createBottomTabNavigator();
 
@@ -35,15 +37,21 @@ export default function BottomTabs({
   onOpenAccountRegister,
   initialRouteName = "Home",
 }: BottomTabsProps) {
+  const { user } = useUser();
   accountStackTabCallbacksRef.onOpenLogin = onOpenAccountLogin;
   accountStackTabCallbacksRef.onOpenRegister = onOpenAccountRegister;
   const homeTabOptions = ({ route }: { route: any }) => {
     const focusedRoute = getFocusedRouteNameFromRoute(route) ?? "HomeMain";
     const shouldHideTabBar =
       focusedRoute === "BookingFlow" ||
+      focusedRoute === "AddressSelect" ||
+      focusedRoute === "AddAddress" ||
+      focusedRoute === "JobPostPayment" ||
+      focusedRoute === "CastingSeeking" ||
       focusedRoute === "ExploreServices" ||
       focusedRoute === "ChatList" ||
-      focusedRoute === "ChatRoom";
+      focusedRoute === "ChatRoom" ||
+      focusedRoute === "CustomerNotifications";
 
     return {
       headerShown: false,
@@ -57,15 +65,24 @@ export default function BottomTabs({
       focusedRoute === "Help" ||
       focusedRoute === "WorkerApp" ||
       focusedRoute === "MemberInfo" ||
+      focusedRoute === "CPointsHistory" ||
+      focusedRoute === "CPointsHowTo" ||
       focusedRoute === "PersonalProfile" ||
+      focusedRoute === "PartnerJobProfile" ||
+      focusedRoute === "PartnerSchedule" ||
+      focusedRoute === "PartnerServices" ||
+      focusedRoute === "PartnerServiceArea" ||
+      focusedRoute === "PartnerSupport" ||
       focusedRoute === "TPay" ||
       focusedRoute === "TPayTopUp" ||
       focusedRoute === "PartnerRegister" ||
       focusedRoute === "PartnerApplicationsAdmin" ||
       focusedRoute === "Promotions" ||
-      focusedRoute === "FavoriteTaskers" ||
-      focusedRoute === "BlockedTaskers" ||
-      focusedRoute === "Settings";
+      focusedRoute === "FavoritePartners" ||
+      focusedRoute === "BlockedPartners" ||
+      focusedRoute === "PartnerPublicProfile" ||
+      focusedRoute === "Settings" ||
+      focusedRoute === "LanguageSelect";
 
     return {
       headerShown: false,
@@ -82,15 +99,19 @@ export default function BottomTabs({
       <Tab.Screen name="Home" options={homeTabOptions}>
         {() => <HomeStack onOpenLogin={onOpenHomeLogin} />}
       </Tab.Screen>
-      <Tab.Screen name="Activity" component={ActivityScreen} />
+      <Tab.Screen name="Activity" component={ActivityTabScreen} />
       <Tab.Screen name="Assistant">
         {({ navigation }) => (
           <AIAssistantScreen
-            onOpenBooking={() =>
+            onOpenBooking={() => {
+              if (!canOpenBookingFlow(user)) {
+                onOpenHomeLogin();
+                return;
+              }
               navigation.navigate("Home", {
                 screen: "BookingFlow",
-              })
-            }
+              });
+            }}
           />
         )}
       </Tab.Screen>

@@ -5,6 +5,8 @@ import React from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLocale } from "../contexts/LocaleContext";
+import { useAppMode } from "../contexts/AppModeContext";
 import { castnowCustomer } from "../theme/customerTheme";
 
 const ACTIVE = castnowCustomer.tabActive;
@@ -23,28 +25,24 @@ type TabConfig = {
   activeIcon?: (props: { color: string; size: number }) => React.ReactNode;
 };
 
-const tabs: TabConfig[] = [
+const tabMeta: Omit<TabConfig, "label">[] = [
   {
     key: "Home",
-    label: "Trang chủ",
     icon: ({ color, size }) => <Ionicons name="home-outline" size={size} color={color} />,
     activeIcon: ({ color, size }) => <Ionicons name="home" size={size} color={color} />,
   },
   {
     key: "Activity",
-    label: "Hoạt động",
     icon: ({ color, size }) => <Feather name="clipboard" size={size} color={color} />,
     activeIcon: ({ color, size }) => <Feather name="clipboard" size={size} color={color} />,
   },
   {
     key: "Assistant",
-    label: "Trợ lý AI",
     center: true,
     icon: ({ color, size }) => <Ionicons name="sparkles" size={size} color={color} />,
   },
   {
     key: "Community",
-    label: "Cộng đồng",
     icon: ({ color, size }) => (
       <MaterialCommunityIcons name="account-group-outline" size={size} color={color} />
     ),
@@ -54,28 +52,57 @@ const tabs: TabConfig[] = [
   },
   {
     key: "Account",
-    label: "Tài khoản",
     icon: ({ color, size }) => <Ionicons name="person-outline" size={size} color={color} />,
     activeIcon: ({ color, size }) => <Ionicons name="person" size={size} color={color} />,
   },
 ];
+
+const tabLabelKeys: Record<TabRouteName, string> = {
+  Home: "tabs.home",
+  Activity: "tabs.activity",
+  Assistant: "tabs.assistant",
+  Community: "tabs.community",
+  Account: "tabs.account",
+};
 
 /** Tab ẩn khi stack con đang fullscreen — đồng bộ BottomTabs + không phụ thuộc descriptor.tabBarStyle. */
 const ACCOUNT_FULLSCREEN_ROUTES = new Set([
   "Help",
   "WorkerApp",
   "MemberInfo",
+  "CPointsHistory",
+  "CPointsHowTo",
   "PersonalProfile",
+  "PartnerJobProfile",
+  "PartnerSchedule",
+  "PartnerServices",
+  "PartnerServiceArea",
+  "PartnerSupport",
+  "PartnerPolicy",
   "TPay",
   "TPayTopUp",
   "PartnerRegister",
   "PartnerApplicationsAdmin",
   "Promotions",
-  "FavoriteTaskers",
-  "BlockedTaskers",
+  "FavoritePartners",
+  "BlockedPartners",
   "Settings",
+  "LanguageSelect",
 ]);
-const HOME_FULLSCREEN_ROUTES = new Set(["BookingFlow", "ExploreServices"]);
+const HOME_FULLSCREEN_ROUTES = new Set([
+  "BookingFlow",
+  "AddressSelect",
+  "AddAddress",
+  "JobPostPayment",
+  "CastingSeeking",
+  "ExploreServices",
+  "ChatList",
+  "ChatRoom",
+  "CustomerNotifications",
+]);
+
+/** Tab Activity (đối tác): modal / nạp ví — ẩn tab bar giống luồng Account. */
+const ACTIVITY_WORKER_FULLSCREEN_ROUTES = new Set(["WorkerOrdersFilter", "CastNowWalletTopUp"]);
 
 /** Lấy tên màn đang focus trong stack lồng nhau (ổn định hơn khi Tab.Screen dùng `component`). */
 function deepestFocusedRouteName(route: Route<string> | undefined): string {
@@ -99,11 +126,25 @@ function shouldHideTabBarForRoute(activeRoute: Route<string> | undefined): boole
   if (activeRoute.name === "Home") {
     return HOME_FULLSCREEN_ROUTES.has(nestedName);
   }
+  if (activeRoute.name === "Activity") {
+    return ACTIVITY_WORKER_FULLSCREEN_ROUTES.has(nestedName);
+  }
   return false;
 }
 
 export default function CustomBottomTabBar({ state, navigation, descriptors }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { t } = useLocale();
+  const { mode, isWorkerEnabled } = useAppMode();
+  const isWorker = isWorkerEnabled && mode === "worker";
+  const tabs: TabConfig[] = tabMeta.map((tab) => {
+    const labelKey =
+      tab.key === "Activity" && isWorker ? "tabs.activityWorker" : tabLabelKeys[tab.key];
+    return {
+      ...tab,
+      label: t(labelKey),
+    };
+  });
   const activeRoute = state.routes[state.index];
   const activeKey = activeRoute?.key;
   const activeOptions = activeKey ? descriptors[activeKey]?.options : undefined;
@@ -119,7 +160,7 @@ export default function CustomBottomTabBar({ state, navigation, descriptors }: B
   }
 
   const activeTab = state.routes[state.index]?.name as TabRouteName;
-  const bottomInset = Math.max(insets.bottom - 6, 1);
+  const bottomInset = Math.max(insets.bottom, 10) + 8;
 
   return (
     <View style={styles.wrapper}>
@@ -191,8 +232,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 6,
-    paddingTop: 6,
-    paddingBottom: 10,
+    paddingTop: 8,
     shadowColor: "#000",
     shadowOpacity: 0.08,
     shadowRadius: 18,

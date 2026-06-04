@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocale } from "../../contexts/LocaleContext";
 import { resetPhonePasswordViaEdge } from "../../lib/phonePasswordReset";
 import { sendSmsOtp } from "../../lib/smsOtpApi";
 
@@ -26,6 +27,7 @@ function normalizePhone(value: string) {
 }
 
 export default function ForgotPasswordModal({ visible, onClose }: Props) {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
@@ -60,7 +62,7 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
 
   const handleSendOtp = async () => {
     if (!isValidPhone) {
-      setErrorText("Nhập số điện thoại Việt Nam hợp lệ.");
+      setErrorText(t("auth.forgot.phoneInvalid"));
       return;
     }
     setErrorText("");
@@ -70,7 +72,7 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
       setStep("form");
       setOtp("");
     } catch (e: unknown) {
-      setErrorText(e instanceof Error ? e.message : "Không gửi được mã OTP.");
+      setErrorText(e instanceof Error ? e.message : t("auth.forgot.sendFailed"));
     } finally {
       setSending(false);
     }
@@ -78,7 +80,7 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
 
   const handleReset = async () => {
     if (!isValidPhone || !passwordsMatch || otp.replace(/\s/g, "").length < 4) {
-      setErrorText("Kiểm tra số điện thoại, mã OTP và mật khẩu mới (khớp nhau, tối thiểu 6 ký tự).");
+      setErrorText(t("auth.forgot.formInvalid"));
       return;
     }
     setErrorText("");
@@ -89,9 +91,9 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
         otp,
         newPassword: password,
       });
-      Alert.alert("Thành công", "Bạn có thể đăng nhập bằng mật khẩu mới.", [
+      Alert.alert(t("auth.forgot.successTitle"), t("auth.forgot.successMsg"), [
         {
-          text: "OK",
+          text: t("common.ok"),
           onPress: () => {
             resetAll();
             onClose();
@@ -99,7 +101,7 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
         },
       ]);
     } catch (e: unknown) {
-      setErrorText(e instanceof Error ? e.message : "Đặt lại mật khẩu thất bại.");
+      setErrorText(e instanceof Error ? e.message : t("auth.forgot.resetFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -113,14 +115,11 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
           <View style={styles.grabRow}>
             <View style={styles.grab} />
           </View>
-          <Text style={styles.title}>Quên mật khẩu</Text>
-          <Text style={styles.desc}>
-            Nhận OTP qua SMS, rồi đặt mật khẩu mới. Cần deploy Edge Function{" "}
-            <Text style={{ fontWeight: "900" }}>phone-password-reset</Text> trên Supabase và chạy migration 018.
-          </Text>
+          <Text style={styles.title}>{t("auth.forgot.title")}</Text>
+          <Text style={styles.desc}>{t("auth.forgot.intro")}</Text>
 
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <Text style={styles.label}>Số điện thoại</Text>
+            <Text style={styles.label}>{t("auth.forgot.phoneLabel")}</Text>
             <View style={[styles.inputWrap, phone.length > 0 && !isValidPhone ? styles.inputWrapErr : null]}>
               <Feather name="smartphone" size={18} color="#6366F1" style={{ marginRight: 8 }} />
               <TextInput
@@ -137,33 +136,33 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
 
             {step === "form" ? (
               <>
-                <Text style={[styles.label, { marginTop: 12 }]}>Mã OTP</Text>
+                <Text style={[styles.label, { marginTop: 12 }]}>{t("auth.forgot.codeLabel")}</Text>
                 <View style={styles.inputWrap}>
                   <Feather name="hash" size={18} color="#6366F1" style={{ marginRight: 8 }} />
                   <TextInput
                     value={otp}
                     onChangeText={setOtp}
-                    placeholder="Mã từ SMS"
+                    placeholder={t("auth.forgot.codePlaceholder")}
                     placeholderTextColor="#9A9AA4"
                     keyboardType="number-pad"
                     style={styles.input}
                   />
                 </View>
 
-                <Text style={[styles.label, { marginTop: 12 }]}>Mật khẩu mới</Text>
+                <Text style={[styles.label, { marginTop: 12 }]}>{t("auth.forgot.newPassword")}</Text>
                 <View style={styles.inputWrap}>
                   <Feather name="lock" size={18} color="#6366F1" style={{ marginRight: 8 }} />
                   <TextInput
                     value={password}
                     onChangeText={setPassword}
-                    placeholder="Tối thiểu 6 ký tự"
+                    placeholder={t("auth.forgot.newPasswordPlaceholder")}
                     placeholderTextColor="#9A9AA4"
                     secureTextEntry
                     style={styles.input}
                   />
                 </View>
 
-                <Text style={[styles.label, { marginTop: 12 }]}>Xác nhận mật khẩu</Text>
+                <Text style={[styles.label, { marginTop: 12 }]}>{t("auth.forgot.confirmPassword")}</Text>
                 <View
                   style={[
                     styles.inputWrap,
@@ -174,7 +173,7 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
                   <TextInput
                     value={confirm}
                     onChangeText={setConfirm}
-                    placeholder="Nhập lại mật khẩu"
+                    placeholder={t("auth.forgot.confirmPlaceholder")}
                     placeholderTextColor="#9A9AA4"
                     secureTextEntry
                     style={styles.input}
@@ -191,7 +190,7 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
                 disabled={!isValidPhone || sending}
                 onPress={handleSendOtp}
               >
-                {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Gửi mã OTP</Text>}
+                {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{t("auth.forgot.sendOtp")}</Text>}
               </TouchableOpacity>
             ) : (
               <View style={{ gap: 10, marginTop: 16 }}>
@@ -206,7 +205,7 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
                   {submitting ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
-                    <Text style={styles.primaryText}>Đặt lại mật khẩu</Text>
+                    <Text style={styles.primaryText}>{t("auth.forgot.reset")}</Text>
                   )}
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -216,13 +215,13 @@ export default function ForgotPasswordModal({ visible, onClose }: Props) {
                     setErrorText("");
                   }}
                 >
-                  <Text style={styles.secondaryLink}>Quay lại — gửi OTP lại</Text>
+                  <Text style={styles.secondaryLink}>{t("auth.forgot.resend")}</Text>
                 </TouchableOpacity>
               </View>
             )}
 
             <TouchableOpacity style={styles.closeGhost} onPress={handleClose}>
-              <Text style={styles.closeGhostText}>Đóng</Text>
+              <Text style={styles.closeGhostText}>{t("common.close")}</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>

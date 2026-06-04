@@ -7,6 +7,8 @@ import type { CastNowServiceItem } from "../data/castnowServices";
 
 type Props = {
   item: CastNowServiceItem;
+  /** Override displayed title (e.g. localized). */
+  title?: string;
   onPress: () => void;
   /** «Khám phá»: plus / minus trên icon; «Trang chủ»: không hiện badge. */
   badge?: "plus" | "minus" | "none";
@@ -18,6 +20,7 @@ type Props = {
 
 export default function CastNowServiceTile({
   item,
+  title,
   onPress,
   badge = "none",
   onBadgePress,
@@ -64,7 +67,7 @@ export default function CastNowServiceTile({
         ) : null}
       </View>
       <Text style={styles.title} numberOfLines={2}>
-        {item.title}
+        {title ?? item.title}
       </Text>
     </TouchableOpacity>
   );
@@ -74,32 +77,18 @@ const styles = StyleSheet.create({
   tile: {
     width: "23%",
     marginBottom: 4,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
+    backgroundColor: "transparent",
     alignItems: "center",
-    paddingTop: 12,
-    paddingBottom: 11,
-    paddingHorizontal: 5,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(0, 0, 0, 0.06)",
-    ...Platform.select({
-      ios: {
-        shadowColor: "#000",
-        shadowOpacity: 0.04,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 3 },
-      },
-      android: {
-        elevation: 2,
-      },
-    }),
+    paddingTop: 4,
+    paddingBottom: 4,
+    paddingHorizontal: 2,
   },
   tileFillColumn: {
     width: "100%",
   },
   iconOuter: {
     position: "relative",
-    marginBottom: 10,
+    marginBottom: 6,
     alignItems: "center",
     justifyContent: "center",
   },

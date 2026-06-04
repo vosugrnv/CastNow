@@ -26,21 +26,39 @@ import PhoneOtpModal from "./src/components/auth/PhoneOtpModal";
 import CastNowLogo from "./src/components/CastNowLogo";
 import ThemeLoadingScreen from "./src/components/ThemeLoadingScreen";
 import BottomTabs from "./src/navigation/BottomTabs";
-import WorkerRootStack from "./src/navigation/WorkerRootStack";
-import { AppModeProvider, useAppMode } from "./src/contexts/AppModeContext";
+import { rootNavigationRef } from "./src/navigation/rootNavigationRef";
+import * as AppMode from "./src/contexts/AppModeContext";
+import { LoginPromptProvider } from "./src/contexts/LoginPromptContext";
 import { FavoriteServicesProvider } from "./src/contexts/FavoriteServicesContext";
+import { CPointsProvider } from "./src/contexts/CPointsContext";
+import { CustomerChatReadProvider } from "./src/contexts/CustomerChatReadContext";
+import { WorkerChatReadProvider } from "./src/contexts/WorkerChatReadContext";
+import { CustomerNotificationFeedProvider } from "./src/contexts/CustomerNotificationFeedContext";
 import { MarketplaceProvider } from "./src/contexts/MarketplaceContext";
 import { NotificationProvider } from "./src/contexts/NotificationContext";
 import { UserData, UserProvider, useUser } from "./src/contexts/UserContext";
 import { signInUserAccountWithPhone, signUpWithPhone } from "./src/lib/supabaseService";
+import { shouldSuppressWorkerAccountNavToOrders } from "./src/lib/workerAccountDeepLinkGuard";
 import { formatErrorMessage } from "./src/lib/formatErrorMessage";
+import { ImeSafeTextInput } from "./src/components/ImeSafeTextInput";
+import {
+  authNameFieldProps,
+  authPasswordFieldProps,
+  authPhoneFieldProps,
+} from "./src/lib/authFormAutofill";
+import {
+  isValidPersonName,
+  sanitizePersonNameInput,
+  usePersonNameInput,
+} from "./src/lib/personName";
+import LanguageSelectScreen from "./src/screens/LanguageSelectScreen";
+import { LocaleProvider, useLocale } from "./src/contexts/LocaleContext";
+import { getLocaleCatalog } from "./src/i18n/translate";
 import { castnowCustomer } from "./src/theme/customerTheme";
 
 type OnboardingSlide = {
   key: string;
   icon: string;
-  title: string;
-  description: string;
 };
 type RootScreen = "home" | "login" | "register";
 type AuthReturnTab = "Home" | "Account";
@@ -64,48 +82,58 @@ const { width } = Dimensions.get("window");
 const ONBOARDING_DONE_KEY = "castnow_onboarding_done_v2";
 
 const onboardingSlides: OnboardingSlide[] = [
-  {
-    key: "simple",
-    icon: "📸",
-    title: "Đơn giản",
-    description: "Đăng tin tuyển mẫu hoặc đặt lịch chụp — kết nối nhanh với đúng người bạn cần.",
-  },
-  {
-    key: "quality",
-    icon: "✨",
-    title: "Mẫu ảnh chuyên nghiệp",
-    description: "Hồ sơ rõ ràng, phong cách đa dạng — phù hợp lookbook, sự kiện và thương mại.",
-  },
-  {
-    key: "safety",
-    icon: "🛡️",
-    title: "An tâm",
-    description: "Lịch hẹn và thông tin liên hệ minh bạch — an tâm khi book chụp với người lạ.",
-  },
+  { key: "simple", icon: "📸" },
+  { key: "quality", icon: "✨" },
+  { key: "safety", icon: "🛡️" },
 ];
 
 export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <LocaleProvider>
         <UserProvider>
-          <AppModeProvider>
-            <NotificationProvider>
-              <MarketplaceProvider>
-                <FavoriteServicesProvider>
-                  <AppContent />
-                </FavoriteServicesProvider>
-              </MarketplaceProvider>
-            </NotificationProvider>
-          </AppModeProvider>
+          <CustomerChatReadProvider>
+          <WorkerChatReadProvider>
+          <AppMode.AppModeProvider>
+            <MarketplaceProvider>
+              <CustomerNotificationFeedProvider>
+                <NotificationProvider>
+                  <CPointsProvider>
+                    <FavoriteServicesProvider>
+                      <AppContent />
+                    </FavoriteServicesProvider>
+                  </CPointsProvider>
+                </NotificationProvider>
+              </CustomerNotificationFeedProvider>
+            </MarketplaceProvider>
+          </AppMode.AppModeProvider>
+          </WorkerChatReadProvider>
+          </CustomerChatReadProvider>
         </UserProvider>
+        </LocaleProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
+function WorkerAccountDeepLink() {
+  const { mode } = AppMode.useAppMode();
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      if (!rootNavigationRef.isReady()) return;
+      if (mode === "worker") {
+        if (shouldSuppressWorkerAccountNavToOrders()) return;
+        rootNavigationRef.navigate("Account", { screen: "WorkerApp" });
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [mode]);
+  return null;
+}
+
 function AppContent() {
-  const { mode } = useAppMode();
+  const { hasChosenLocale, isReady: localeReady, t } = useLocale();
   const [isInitializing, setIsInitializing] = useState(true);
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
   const [rootScreen, setRootScreen] = useState<RootScreen>("home");
@@ -146,12 +174,16 @@ function AppContent() {
     setRootScreen("register");
   };
 
+  const showBootLoader = isInitializing || !localeReady;
+
   return (
     <>
-      {isInitializing ? (
+      {showBootLoader ? (
         <SafeAreaView style={styles.loaderSafeArea} edges={["top", "right", "bottom", "left"]}>
-          <ThemeLoadingScreen text="Đang khởi động CastNow..." />
+          <ThemeLoadingScreen text={t("boot.loading")} />
         </SafeAreaView>
+      ) : !hasChosenLocale ? (
+        <LanguageSelectScreen variant="bootstrap" onContinue={() => {}} />
       ) : !hasSeenOnboarding ? (
         <OnboardingScreen onFinish={completeOnboarding} />
       ) : (
@@ -163,21 +195,20 @@ function AppContent() {
             ) : rootScreen === "login" ? (
               <LoginScreen onBack={returnToTabs} onOpenRegister={() => setRootScreen("register")} />
             ) : (
-              <NavigationContainer>
-                <View style={styles.root}>
-                  <View style={styles.content}>
-                    {mode === "worker" ? (
-                      <WorkerRootStack />
-                    ) : (
+              <NavigationContainer ref={rootNavigationRef}>
+                <LoginPromptProvider requestLogin={() => openLoginFrom("Home")}>
+                  <View style={styles.root}>
+                    <View style={styles.content}>
+                      <WorkerAccountDeepLink />
                       <BottomTabs
                         initialRouteName={authReturnTab}
                         onOpenHomeLogin={() => openLoginFrom("Home")}
                         onOpenAccountLogin={() => openLoginFrom("Account")}
                         onOpenAccountRegister={() => openRegisterFrom("Account")}
                       />
-                    )}
+                    </View>
                   </View>
-                </View>
+                </LoginPromptProvider>
               </NavigationContainer>
             )}
           </SafeAreaView>
@@ -188,9 +219,11 @@ function AppContent() {
 }
 
 function OnboardingScreen({ onFinish }: { onFinish: () => Promise<void> }) {
+  const { locale, t } = useLocale();
   const [currentSlide, setCurrentSlide] = useState(0);
   const { width } = useWindowDimensions();
   const sliderRef = useRef<ScrollView | null>(null);
+  const slideCopy = getLocaleCatalog(locale).onboarding.slides;
 
   const onSlideEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offsetX = event.nativeEvent.contentOffset.x;
@@ -211,8 +244,6 @@ function OnboardingScreen({ onFinish }: { onFinish: () => Promise<void> }) {
   return (
     <SafeAreaView style={styles.onboardingSafeArea} edges={["top", "left", "right", "bottom"]}>
       <StatusBar style="dark" />
-      <View style={styles.topStrip} />
-
       <ScrollView
         ref={sliderRef}
         horizontal
@@ -221,7 +252,7 @@ function OnboardingScreen({ onFinish }: { onFinish: () => Promise<void> }) {
         onMomentumScrollEnd={onSlideEnd}
         contentContainerStyle={styles.onboardingScroll}
       >
-        {onboardingSlides.map((slide) => (
+        {onboardingSlides.map((slide, index) => (
           <View key={slide.key} style={[styles.slidePage, { width }]}>
             <View style={styles.illustrationWrap}>
               {slide.key === "simple" ? (
@@ -236,15 +267,15 @@ function OnboardingScreen({ onFinish }: { onFinish: () => Promise<void> }) {
                 </>
               )}
             </View>
-            <Text style={styles.slideTitle}>{slide.title}</Text>
-            <Text style={styles.slideDescription}>{slide.description}</Text>
+            <Text style={styles.slideTitle}>{slideCopy[index]?.title ?? ""}</Text>
+            <Text style={styles.slideDescription}>{slideCopy[index]?.description ?? ""}</Text>
           </View>
         ))}
       </ScrollView>
 
       <View style={styles.onboardingFooter}>
         <Pressable onPress={onFinish}>
-          <Text style={styles.skipText}>Bỏ qua</Text>
+          <Text style={styles.skipText}>{t("onboarding.skip")}</Text>
         </Pressable>
 
         <View style={styles.dotsRow}>
@@ -277,6 +308,7 @@ function LoginScreen({
 }) {
   const insets = useSafeAreaInsets();
   const { setUser } = useUser();
+  const { t } = useLocale();
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [rememberLogin, setRememberLogin] = useState(true);
@@ -307,12 +339,12 @@ function LoginScreen({
 
   const handleLogin = async () => {
     if (!isValidPhone) {
-      Alert.alert("Số điện thoại không hợp lệ", "Vui lòng nhập số điện thoại hợp lệ.");
+      Alert.alert(t("auth.phoneInvalid"), t("auth.phoneInvalidMsg"));
       return;
     }
 
     if (password.trim().length < 6) {
-      Alert.alert("Mật khẩu không hợp lệ", "Mật khẩu phải có ít nhất 6 ký tự.");
+      Alert.alert(t("auth.passwordInvalid"), t("auth.passwordMin"));
       return;
     }
 
@@ -320,7 +352,7 @@ function LoginScreen({
       setSubmitting(true);
       const signedInUser = await signInUserAccountWithPhone(normalizedPhone, password);
       if (!signedInUser) {
-        Alert.alert("Đăng nhập thất bại", "Số điện thoại hoặc mật khẩu không chính xác.");
+        Alert.alert(t("auth.loginFailed"), t("auth.loginWrong"));
         return;
       }
 
@@ -329,7 +361,7 @@ function LoginScreen({
       setPhoneOtpVerifiedForLogin(null);
       onBack();
     } catch (error: unknown) {
-      Alert.alert("Đăng nhập thất bại", formatErrorMessage(error));
+      Alert.alert(t("auth.loginFailed"), formatErrorMessage(error));
     } finally {
       setSubmitting(false);
     }
@@ -359,13 +391,13 @@ function LoginScreen({
               <Feather name="arrow-left" size={20} color="#FFFFFF" />
             </TouchableOpacity>
 
-            <Text style={styles.loginHeroTitle}>Chào mừng quay lại</Text>
+            <Text style={styles.loginHeroTitle}>{t("auth.login.welcomeBack")}</Text>
           </LinearGradient>
 
           <View style={styles.loginCard}>
             <View style={styles.loginCardHeader}>
               <View>
-                <Text style={styles.loginCardTitle}>Đăng nhập</Text>
+                <Text style={styles.loginCardTitle}>{t("auth.login.title")}</Text>
               </View>
 
               <View style={styles.loginCardBadge}>
@@ -394,22 +426,23 @@ function LoginScreen({
                   keyboardType="phone-pad"
                   style={styles.loginInput}
                   maxLength={11}
+                  {...authPhoneFieldProps()}
                 />
               </View>
 
               {phone.length > 0 && !isValidPhone ? (
-                <Text style={styles.loginErrorText}>Số điện thoại không hợp lệ</Text>
+                <Text style={styles.loginErrorText}>{t("auth.phoneInvalid")}</Text>
               ) : null}
               {loginOtpArmed && phoneOtpVerifiedForLogin === normalizedPhone && isValidPhone ? (
-                <Text style={styles.loginOtpOkText}>Đã xác nhận số qua SMS — nhập mật khẩu để đăng nhập.</Text>
+                <Text style={styles.loginOtpOkText}>{t("auth.login.otpOk")}</Text>
               ) : null}
               {loginOtpArmed && isValidPhone && phoneOtpVerifiedForLogin !== normalizedPhone ? (
-                <Text style={styles.loginErrorText}>Hoàn tất OTP cho số này trước khi đăng nhập.</Text>
+                <Text style={styles.loginErrorText}>{t("auth.login.otpRequired")}</Text>
               ) : null}
             </View>
 
             <View style={styles.loginFieldBlock}>
-              <Text style={styles.loginFieldLabel}>Mật khẩu</Text>
+              <Text style={styles.loginFieldLabel}>{t("auth.login.password")}</Text>
 
               <View style={styles.loginInputWrap}>
                 <View style={styles.loginPrefixWrap}>
@@ -419,10 +452,11 @@ function LoginScreen({
                 <TextInput
                   value={password}
                   onChangeText={setPassword}
-                  placeholder="Nhập mật khẩu"
+                  placeholder={t("auth.login.passwordPlaceholder")}
                   placeholderTextColor="#9A9AA4"
                   secureTextEntry={!showPassword}
                   style={styles.loginInput}
+                  {...authPasswordFieldProps("login")}
                 />
 
                 <TouchableOpacity
@@ -450,11 +484,11 @@ function LoginScreen({
                   size={20}
                   color={rememberLogin ? "#0D9488" : "#B6B7BF"}
                 />
-                <Text style={styles.loginRememberText}>Ghi nhớ đăng nhập</Text>
+                <Text style={styles.loginRememberText}>{t("auth.login.remember")}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity activeOpacity={0.85} onPress={() => setShowForgotPassword(true)}>
-                <Text style={styles.loginForgotText}>Quên mật khẩu?</Text>
+                <Text style={styles.loginForgotText}>{t("auth.login.forgot")}</Text>
               </TouchableOpacity>
             </View>
 
@@ -471,7 +505,7 @@ function LoginScreen({
                 style={styles.loginSubmitBtn}
               >
                 <Text style={styles.loginSubmitText}>
-                  {submitting ? "Đang đăng nhập..." : "Đăng nhập"}
+                  {submitting ? t("auth.login.submitting") : t("auth.login.submit")}
                 </Text>
                 {!submitting && <Feather name="arrow-right" size={18} color="#FFFFFF" />}
               </LinearGradient>
@@ -494,13 +528,13 @@ function LoginScreen({
               <View style={styles.loginSecondaryIconWrap}>
                 <Ionicons name="chatbubble-ellipses-outline" size={18} color="#4B3425" />
               </View>
-              <Text style={styles.loginSecondaryBtnText}>Đăng nhập bằng OTP</Text>
+              <Text style={styles.loginSecondaryBtnText}>{t("auth.login.otpLogin")}</Text>
             </TouchableOpacity>
 
             <View style={styles.loginBottomRow}>
-              <Text style={styles.loginBottomText}>Chưa có tài khoản?</Text>
+              <Text style={styles.loginBottomText}>{t("auth.login.noAccount")}</Text>
               <TouchableOpacity activeOpacity={0.85} onPress={onOpenRegister}>
-                <Text style={styles.loginBottomLink}> Tạo tài khoản</Text>
+                <Text style={styles.loginBottomLink}> {t("auth.login.createAccount")}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -509,7 +543,7 @@ function LoginScreen({
 
       <PhoneOtpModal
         visible={showLoginOtpModal}
-        title="Xác nhận số điện thoại"
+        title={t("auth.login.otpModalTitle")}
         initialPhone={phone}
         onCancel={() => {
           setShowLoginOtpModal(false);
@@ -536,8 +570,14 @@ function RegisterScreen({
 }) {
   const insets = useSafeAreaInsets();
   const { setUser } = useUser();
+  const { t } = useLocale();
 
-  const [fullName, setFullName] = useState("");
+  const [fullNameTouched, setFullNameTouched] = useState(false);
+  const fullNameField = usePersonNameInput({
+    fieldId: "register-full-name",
+    onTouched: () => setFullNameTouched(true),
+  });
+
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -556,7 +596,10 @@ function RegisterScreen({
     return /^0\d{9,10}$/.test(normalizedPhone);
   }, [normalizedPhone]);
 
-  const isValidName = useMemo(() => fullName.trim().length >= 2, [fullName]);
+  const isValidName = useMemo(
+    () => isValidPersonName(fullNameField.getValue()),
+    [fullNameField.tick],
+  );
 
   const passwordsMatch = useMemo(() => {
     return password.length > 0 && confirmPassword.length > 0 && password === confirmPassword;
@@ -578,8 +621,15 @@ function RegisterScreen({
     (!registerOtpArmed || phoneOtpVerifiedForRegister === normalizedPhone);
 
   const handleRegister = async () => {
-    if (!isValidName || !isValidPhone || password.trim().length < 6 || !passwordsMatch || !agreeTerms) {
-      Alert.alert("Thông tin chưa hợp lệ", "Vui lòng kiểm tra họ tên, số điện thoại, mật khẩu và điều khoản.");
+    const nameTrimmed = sanitizePersonNameInput(fullNameField.getValue()).trim();
+    if (
+      !isValidPersonName(nameTrimmed) ||
+      !isValidPhone ||
+      password.trim().length < 6 ||
+      !passwordsMatch ||
+      !agreeTerms
+    ) {
+      Alert.alert(t("auth.register.invalidFormTitle"), t("auth.register.invalidForm"));
       return;
     }
 
@@ -588,23 +638,21 @@ function RegisterScreen({
       const createdUser = await signUpWithPhone({
         phoneNumber: normalizedPhone,
         password,
-        displayName: fullName.trim(),
+        displayName: nameTrimmed,
       });
 
       await setUser(createdUser as unknown as UserData);
       setRegisterOtpArmed(false);
       setPhoneOtpVerifiedForRegister(null);
-      Alert.alert(
-        "Tạo tài khoản thành công",
-        "Chào mừng bạn đến với CastNow — bạn có thể đăng tin tuyển mẫu, xem portfolio và đặt lịch chụp ngay.",
-        [{ text: "OK", onPress: onBack }],
-      );
+      Alert.alert(t("auth.register.successTitle"), t("auth.register.successMsg"), [
+        { text: t("common.ok"), onPress: onBack },
+      ]);
     } catch (error: unknown) {
       const rawMessage = formatErrorMessage(error);
       const message = rawMessage.toLowerCase().includes("already")
-        ? "Số điện thoại này đã được đăng ký. Vui lòng đăng nhập."
+        ? t("auth.register.alreadyRegistered")
         : rawMessage;
-      Alert.alert("Tạo tài khoản thất bại", message);
+      Alert.alert(t("auth.registerFailed"), message);
     } finally {
       setSubmitting(false);
     }
@@ -634,13 +682,13 @@ function RegisterScreen({
               <Feather name="arrow-left" size={20} color="#FFFFFF" />
             </TouchableOpacity>
 
-            <Text style={styles.loginHeroTitle}>Bắt đầu cùng bạn</Text>
+            <Text style={styles.loginHeroTitle}>{t("auth.register.heroTitle")}</Text>
           </LinearGradient>
 
           <View style={styles.loginCard}>
             <View style={styles.loginCardHeader}>
               <View>
-                <Text style={styles.loginCardTitle}>Tạo tài khoản</Text>
+                <Text style={styles.loginCardTitle}>{t("auth.register.title")}</Text>
               </View>
 
               <View style={styles.loginCardBadge}>
@@ -649,34 +697,38 @@ function RegisterScreen({
             </View>
 
             <View style={styles.loginFieldBlock}>
-              <Text style={styles.loginFieldLabel}>Họ và tên</Text>
+              <Text style={styles.loginFieldLabel}>{t("auth.register.fullName")}</Text>
 
               <View
                 style={[
                   styles.loginInputWrap,
-                  fullName.length > 0 && !isValidName && styles.loginInputWrapError,
+                  fullNameTouched &&
+                    fullNameField.getValue().length > 0 &&
+                    !isValidName &&
+                    styles.loginInputWrapError,
                 ]}
               >
                 <View style={styles.loginPrefixWrap}>
                   <Feather name="user" size={18} color="#6366F1" />
                 </View>
 
-                <TextInput
-                  value={fullName}
-                  onChangeText={setFullName}
-                  placeholder="Nhập họ và tên"
+                <ImeSafeTextInput
+                  ref={fullNameField.inputRef}
+                  {...fullNameField.imeProps}
+                  {...authNameFieldProps()}
+                  placeholder={t("auth.register.fullNamePlaceholder")}
                   placeholderTextColor="#9A9AA4"
                   style={styles.loginInput}
                 />
               </View>
 
-              {fullName.length > 0 && !isValidName ? (
-                <Text style={styles.loginErrorText}>Vui lòng nhập họ tên hợp lệ</Text>
+              {fullNameTouched && fullNameField.getValue().length > 0 && !isValidName ? (
+                <Text style={styles.loginErrorText}>{t("auth.register.nameInvalid")}</Text>
               ) : null}
             </View>
 
             <View style={styles.loginFieldBlock}>
-              <Text style={styles.loginFieldLabel}>Số điện thoại</Text>
+              <Text style={styles.loginFieldLabel}>{t("auth.register.phone")}</Text>
 
               <View
                 style={[
@@ -691,27 +743,28 @@ function RegisterScreen({
                 <TextInput
                   value={phone}
                   onChangeText={setPhone}
-                  placeholder="Nhập số điện thoại"
+                  placeholder={t("auth.register.phonePlaceholder")}
                   placeholderTextColor="#9A9AA4"
                   keyboardType="phone-pad"
                   style={styles.loginInput}
                   maxLength={11}
+                  {...authPhoneFieldProps()}
                 />
               </View>
 
               {phone.length > 0 && !isValidPhone ? (
-                <Text style={styles.loginErrorText}>Số điện thoại không hợp lệ</Text>
+                <Text style={styles.loginErrorText}>{t("auth.phoneInvalid")}</Text>
               ) : null}
               {registerOtpArmed && phoneOtpVerifiedForRegister === normalizedPhone && isValidPhone ? (
-                <Text style={styles.loginOtpOkText}>Đã xác nhận số qua SMS — có thể tạo tài khoản.</Text>
+                <Text style={styles.loginOtpOkText}>{t("auth.register.otpOk")}</Text>
               ) : null}
               {registerOtpArmed && isValidPhone && phoneOtpVerifiedForRegister !== normalizedPhone ? (
-                <Text style={styles.loginErrorText}>Hoàn tất OTP cho số này trước khi đăng ký.</Text>
+                <Text style={styles.loginErrorText}>{t("auth.register.otpRequired")}</Text>
               ) : null}
             </View>
 
             <View style={styles.loginFieldBlock}>
-              <Text style={styles.loginFieldLabel}>Mật khẩu</Text>
+              <Text style={styles.loginFieldLabel}>{t("auth.register.password")}</Text>
 
               <View style={styles.loginInputWrap}>
                 <View style={styles.loginPrefixWrap}>
@@ -721,7 +774,7 @@ function RegisterScreen({
                 <TextInput
                   value={password}
                   onChangeText={setPassword}
-                  placeholder="Nhập mật khẩu"
+                  placeholder={t("auth.register.passwordPlaceholder")}
                   placeholderTextColor="#9A9AA4"
                   secureTextEntry={!showPassword}
                   style={styles.loginInput}
@@ -743,7 +796,7 @@ function RegisterScreen({
             </View>
 
             <View style={styles.loginFieldBlock}>
-              <Text style={styles.loginFieldLabel}>Xác nhận mật khẩu</Text>
+              <Text style={styles.loginFieldLabel}>{t("auth.register.confirmPassword")}</Text>
 
               <View
                 style={[
@@ -758,10 +811,11 @@ function RegisterScreen({
                 <TextInput
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
-                  placeholder="Nhập lại mật khẩu"
+                  placeholder={t("auth.register.confirmPlaceholder")}
                   placeholderTextColor="#9A9AA4"
                   secureTextEntry={!showConfirmPassword}
                   style={styles.loginInput}
+                  {...authPasswordFieldProps("register")}
                 />
 
                 <TouchableOpacity
@@ -778,7 +832,7 @@ function RegisterScreen({
               </View>
 
               {confirmPassword.length > 0 && !passwordsMatch ? (
-                <Text style={styles.loginErrorText}>Mật khẩu xác nhận không khớp</Text>
+                <Text style={styles.loginErrorText}>{t("auth.register.passwordMismatch")}</Text>
               ) : null}
             </View>
 
@@ -792,10 +846,7 @@ function RegisterScreen({
                 size={22}
                 color={agreeTerms ? "#0D9488" : "#B6B7BF"}
               />
-              <Text style={styles.registerTermsText}>
-                Tôi đồng ý với <Text style={styles.registerTermsLink}>Điều khoản sử dụng</Text> và{" "}
-                <Text style={styles.registerTermsLink}>Chính sách bảo mật</Text>
-              </Text>
+              <Text style={styles.registerTermsText}>{t("auth.register.agree")}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -811,7 +862,7 @@ function RegisterScreen({
                 style={styles.loginSubmitBtn}
               >
                 <Text style={styles.loginSubmitText}>
-                  {submitting ? "Đang tạo tài khoản..." : "Tạo tài khoản"}
+                  {submitting ? t("auth.register.submitting") : t("auth.register.submit")}
                 </Text>
                 {!submitting && <Feather name="arrow-right" size={18} color="#FFFFFF" />}
               </LinearGradient>
@@ -819,7 +870,7 @@ function RegisterScreen({
 
             <View style={styles.loginDividerRow}>
               <View style={styles.loginDividerLine} />
-              <Text style={styles.loginDividerText}>hoặc</Text>
+              <Text style={styles.loginDividerText}>{t("common.or")}</Text>
               <View style={styles.loginDividerLine} />
             </View>
 
@@ -834,13 +885,13 @@ function RegisterScreen({
               <View style={styles.loginSecondaryIconWrap}>
                 <Ionicons name="chatbubble-ellipses-outline" size={18} color="#4B3425" />
               </View>
-              <Text style={styles.loginSecondaryBtnText}>Đăng ký bằng OTP</Text>
+              <Text style={styles.loginSecondaryBtnText}>{t("auth.register.verifyOtp")}</Text>
             </TouchableOpacity>
 
             <View style={styles.loginBottomRow}>
-              <Text style={styles.loginBottomText}>Đã có tài khoản?</Text>
+              <Text style={styles.loginBottomText}>{t("auth.register.hasAccount")}</Text>
               <TouchableOpacity activeOpacity={0.85} onPress={onOpenLogin}>
-                <Text style={styles.loginBottomLink}> Đăng nhập</Text>
+                <Text style={styles.loginBottomLink}> {t("auth.register.loginLink")}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -849,7 +900,7 @@ function RegisterScreen({
 
       <PhoneOtpModal
         visible={showRegisterOtpModal}
-        title="Xác nhận số điện thoại"
+        title={t("auth.register.otpModalTitle")}
         initialPhone={phone}
         onCancel={() => {
           setShowRegisterOtpModal(false);
@@ -870,7 +921,6 @@ const styles = StyleSheet.create({
   loaderSafeArea: { flex: 1, backgroundColor: "#F1F5F9" },
 
   onboardingSafeArea: { flex: 1, backgroundColor: "#FFFFFF" },
-  topStrip: { height: 16, backgroundColor: "#EEF2FF" },
   onboardingScroll: { flexGrow: 1 },
   slidePage: {
     flex: 1,

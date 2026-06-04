@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Image,
   Pressable,
@@ -11,11 +11,16 @@ import {
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 
+import { useLocale } from "../../contexts/LocaleContext";
+import { localizeJobAddressLabel, localizeJobServiceTitle } from "../../lib/localizeJobContent";
 import { useUser } from "../../contexts/UserContext";
 import { useMarketplace } from "../../contexts/MarketplaceContext";
 import { useCustomerIdsBlockingWorker } from "../../hooks/useCustomerIdsBlockingWorker";
+import { useWorkerCastingPrefs } from "../../hooks/useWorkerCastingPrefs";
+import { useWorkerCastingOnline } from "../../hooks/useWorkerCastingOnline";
+import { filterOpenCastingJobsForWorker } from "../../lib/workerPartnerPrefs";
 import {
   formatVnd,
   workerColors as C,
@@ -23,7 +28,9 @@ import {
   workerShadow,
   workerShadowSoft,
 } from "../../theme/workerTheme";
-import { revenueTrend, workerRevenue } from "../../data/workerMock";
+import { aggregateWorkerHomeIncome } from "../../lib/workerWalletIncomeStats";
+import { getCustomerWalletSummary, listCustomerWalletTransactions } from "../../lib/supabaseService";
+import { isSupabaseConfigured } from "../../lib/supabase";
 import WorkerModeSwitchButton from "../../components/WorkerModeSwitchButton";
 import type { WorkerStackNavigationProp } from "../../navigation/workerStackTypes";
 
@@ -36,64 +43,140 @@ type QuickAction = {
   route: keyof import("../../navigation/workerStackTypes").WorkerStackParamList;
 };
 
-const quickActions: QuickAction[] = [
-  { id: "schedule", label: "Lịch làm", icon: "calendar-clock", tint: "#0D9488", soft: "#CCFBF1", route: "WorkerSchedule" },
-  { id: "training", label: "Đào tạo", icon: "school-outline", tint: "#7C3AED", soft: "#EDE9FE", route: "WorkerTraining" },
-  { id: "support", label: "Hỗ trợ", icon: "headset", tint: "#6366F1", soft: "#E0E7FF", route: "WorkerSupport" },
-  { id: "ranking", label: "Bảng xếp hạng", icon: "trophy-outline", tint: "#DC2626", soft: "#FEE2E2", route: "WorkerLeaderboard" },
-];
-
-const news = [
-  {
-    id: "n1",
-    badge: "Thông báo mới",
-    title: "Cập nhật chính sách thưởng tuần lễ vàng",
-    time: "2 giờ trước",
-    image:
-      "https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?q=80&w=600&auto=format&fit=crop",
-  },
-  {
-    id: "n2",
-    badge: "Mẹo hay",
-    title: "5 bí quyết nhận đánh giá 5 sao từ khách hàng",
-    time: "Hôm qua",
-    image:
-      "https://images.unsplash.com/photo-1521737604893-d14cc237f11d?q=80&w=600&auto=format&fit=crop",
-  },
-];
-
 export default function WorkerHomeScreen() {
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<WorkerStackNavigationProp<"WorkerTabsRoot">>();
+  const navigation = useNavigation<WorkerStackNavigationProp<"WorkerOrders">>();
+  const { t, locale } = useLocale();
   const { user } = useUser();
   const { jobs } = useMarketplace();
   const blockedCustomerIds = useCustomerIdsBlockingWorker(user?.authUid);
-  const [online, setOnline] = useState(true);
+  const castingPrefs = useWorkerCastingPrefs();
+  const { online, setOnline } = useWorkerCastingOnline();
+
+  const quickActions = useMemo<QuickAction[]>(
+    () => [
+      { id: "schedule", label: t("worker.home.quickSchedule"), icon: "calendar-clock", tint: "#0D9488", soft: "#CCFBF1", route: "WorkerSchedule" },
+      { id: "support", label: t("worker.home.quickSupport"), icon: "headset", tint: "#6366F1", soft: "#E0E7FF", route: "WorkerSupport" },
+      { id: "ranking", label: t("worker.home.quickLeaderboard"), icon: "trophy-outline", tint: "#DC2626", soft: "#FEE2E2", route: "WorkerLeaderboard" },
+    ],
+    [t],
+  );
+
+  const news = useMemo(
+    () => [
+      {
+        id: "n1",
+        badge: t("worker.home.newsBadge1"),
+        title: t("worker.home.newsTitle1"),
+        time: t("worker.home.newsTime1"),
+        image:
+          "https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?q=80&w=600&auto=format&fit=crop",
+      },
+      {
+        id: "n2",
+        badge: t("worker.home.newsBadge2"),
+        title: t("worker.home.newsTitle2"),
+        time: t("worker.home.newsTime2"),
+        image:
+          "https://images.unsplash.com/photo-1521737604893-d14cc237f11d?q=80&w=600&auto=format&fit=crop",
+      },
+    ],
+    [t],
+  );
 
   const displayName = useMemo(() => {
     const raw = user?.displayName?.trim() || user?.phoneNumber?.trim() || "";
-    return raw || "Partner";
-  }, [user?.displayName, user?.phoneNumber]);
+    return raw || t("worker.home.partnerFallback");
+  }, [user?.displayName, user?.phoneNumber, t]);
 
   const workerCity = user?.workingCity?.trim() || user?.selectedCity?.trim() || "Hà Nội";
 
-  const openJobs = useMemo(
-    () =>
-      jobs
-        .filter(
-          (job) =>
-            job.status === "open" && !(job.customerId && blockedCustomerIds.has(job.customerId)),
-        )
-        .slice(0, 4),
-    [jobs, blockedCustomerIds],
+  const openJobs = useMemo(() => {
+    const filtered = filterOpenCastingJobsForWorker(jobs, {
+      blockedCustomerIds,
+      workerCity,
+      online,
+      savedWeeklySchedule: castingPrefs.weeklySchedule,
+      savedServiceArea: castingPrefs.serviceArea,
+    });
+    return filtered
+      .filter(
+        (job) =>
+          job.paymentStatus === "escrow_held" ||
+          job.paymentStatus === "none" ||
+          job.paymentStatus == null,
+      )
+      .slice(0, 4);
+  }, [
+    jobs,
+    blockedCustomerIds,
+    workerCity,
+    online,
+    castingPrefs.weeklySchedule,
+    castingPrefs.serviceArea,
+  ]);
+
+  const workerId = user?.authUid ?? "";
+
+  const [incomeStats, setIncomeStats] = useState(() => aggregateWorkerHomeIncome([]));
+  const [walletAvailable, setWalletAvailable] = useState(0);
+  const [walletLoading, setWalletLoading] = useState(false);
+
+  const loadWalletIncome = useCallback(async () => {
+    const uid = user?.authUid?.trim();
+    if (!uid || !isSupabaseConfigured) {
+      setIncomeStats(aggregateWorkerHomeIncome([]));
+      setWalletAvailable(0);
+      setWalletLoading(false);
+      return;
+    }
+    setWalletLoading(true);
+    try {
+      const [summary, txs] = await Promise.all([
+        getCustomerWalletSummary(uid),
+        listCustomerWalletTransactions(uid, 200),
+      ]);
+      setWalletAvailable(summary.availableBalance);
+      setIncomeStats(aggregateWorkerHomeIncome(txs));
+    } catch {
+      setIncomeStats(aggregateWorkerHomeIncome([]));
+      setWalletAvailable(0);
+    } finally {
+      setWalletLoading(false);
+    }
+  }, [user?.authUid]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadWalletIncome();
+    }, [loadWalletIncome]),
   );
 
-  const maxRevenue = Math.max(...revenueTrend.map((item) => item.value));
+  const maxChart = Math.max(1, ...incomeStats.chart7d.map((p) => p.value));
+
+  const assignedOrDone = useMemo(
+    () =>
+      jobs.filter(
+        (j) =>
+          !!workerId &&
+          j.assignedWorkerId === workerId &&
+          (j.status === "assigned" || j.status === "completed"),
+      ),
+    [jobs, workerId],
+  );
+
+  const completionRate = useMemo(() => {
+    if (assignedOrDone.length === 0) return 0;
+    const done = assignedOrDone.filter((j) => j.status === "completed").length;
+    return Math.round((100 * done) / assignedOrDone.length);
+  }, [assignedOrDone]);
+
+  const growthPct = incomeStats.growthVsYesterdayPct;
 
   return (
     <View style={styles.safe}>
       <LinearGradient
-        colors={[C.primaryDeep, C.primary, "#14B8A6"]}
+        colors={[C.primaryDeep, C.primary, C.primaryLight]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.heroWrap, { paddingTop: insets.top + 14 }]}
@@ -111,7 +194,7 @@ export default function WorkerHomeScreen() {
               )}
             </View>
             <View style={styles.heroTextCol}>
-              <Text style={styles.heroHello}>Xin chào,</Text>
+              <Text style={styles.heroHello}>{t("worker.home.greeting")}</Text>
               <Text style={styles.heroName} numberOfLines={1}>
                 {displayName}
               </Text>
@@ -125,13 +208,13 @@ export default function WorkerHomeScreen() {
 
         <View style={styles.statusRow}>
           <View style={styles.statusTextCol}>
-            <Text style={styles.statusLabel}>Trạng thái nhận việc</Text>
+            <Text style={styles.statusLabel}>{t("worker.home.jobStatusLabel")}</Text>
             <Text style={styles.statusValue}>
-              {online ? "Đang trực tuyến" : "Đang offline"}
+              {online ? t("worker.home.online") : t("worker.home.offline")}
             </Text>
             <Text style={styles.statusCity}>
               <Ionicons name="location-outline" size={12} color="rgba(255,255,255,0.88)" />{" "}
-              Khu vực làm việc: {workerCity}
+              {t("worker.home.workingArea", { city: workerCity })}
             </Text>
           </View>
 
@@ -139,7 +222,7 @@ export default function WorkerHomeScreen() {
             value={online}
             onValueChange={setOnline}
             trackColor={{ true: "#FDE68A", false: "rgba(255,255,255,0.32)" }}
-            thumbColor={online ? "#0891B2" : "#F8FAFC"}
+            thumbColor={online ? C.primary : "#F8FAFC"}
             ios_backgroundColor="rgba(255,255,255,0.32)"
           />
         </View>
@@ -150,38 +233,60 @@ export default function WorkerHomeScreen() {
         contentContainerStyle={[styles.contentInner, { paddingBottom: insets.bottom + 120 }]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Earnings summary card (overlap hero) */}
-        <View style={[styles.summaryCard, workerShadow]}>
+        {/* Earnings summary card (overlap hero) — số liệu từ ví CastNow (booking_income = 80% đã về ví) */}
+        <Pressable
+          style={[styles.summaryCard, workerShadow]}
+          onPress={() => navigation.navigate("WorkerWallet" as never)}
+          accessibilityRole="button"
+          accessibilityLabel={t("worker.home.openWalletA11y")}
+        >
+          {walletLoading ? (
+            <Text style={styles.summaryLoading}>{t("worker.home.statsLoading")}</Text>
+          ) : null}
           <View style={styles.summaryTopRow}>
             <View>
-              <Text style={styles.summaryLabel}>Doanh thu hôm nay</Text>
-              <Text style={styles.summaryValue}>{formatVnd(workerRevenue.today)}</Text>
+              <Text style={styles.summaryLabel}>{t("worker.home.revenueToday")}</Text>
+              <Text style={styles.summaryValue}>{formatVnd(incomeStats.today)}</Text>
             </View>
-            <View style={styles.rateBadge}>
-              <Ionicons name="trending-up" size={14} color={C.success} />
-              <Text style={styles.rateBadgeText}>+{workerRevenue.completionRate}%</Text>
-            </View>
-          </View>
-
-          <View style={styles.summaryRow}>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryCellLabel}>Tuần này</Text>
-              <Text style={styles.summaryCellValue}>{formatVnd(workerRevenue.week)}</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryCellLabel}>Tháng này</Text>
-              <Text style={styles.summaryCellValue}>{formatVnd(workerRevenue.month)}</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryCellLabel}>Hoàn thành</Text>
-              <Text style={[styles.summaryCellValue, { color: C.primary }]}>
-                {workerRevenue.completionRate}%
+            <View
+              style={[
+                styles.rateBadge,
+                growthPct < 0 ? styles.rateBadgeDown : null,
+              ]}
+            >
+              <Ionicons
+                name={growthPct < 0 ? "trending-down" : "trending-up"}
+                size={14}
+                color={growthPct < 0 ? "#B91C1C" : C.success}
+              />
+              <Text style={[styles.rateBadgeText, growthPct < 0 ? styles.rateBadgeTextDown : null]}>
+                {growthPct >= 0 ? "+" : ""}
+                {growthPct}%
               </Text>
             </View>
           </View>
-        </View>
+          <Text style={styles.summaryWalletLine}>
+            {t("worker.home.walletBalanceLine", { amount: formatVnd(walletAvailable) })}
+          </Text>
+          <Text style={styles.summaryNetHint}>{t("worker.home.revenueNetHint")}</Text>
+
+          <View style={styles.summaryRow}>
+            <View style={styles.summaryCell}>
+              <Text style={styles.summaryCellLabel}>{t("worker.home.week")}</Text>
+              <Text style={styles.summaryCellValue}>{formatVnd(incomeStats.weekSum)}</Text>
+            </View>
+            <View style={styles.summaryDivider} />
+            <View style={styles.summaryCell}>
+              <Text style={styles.summaryCellLabel}>{t("worker.home.month")}</Text>
+              <Text style={styles.summaryCellValue}>{formatVnd(incomeStats.monthSum)}</Text>
+            </View>
+            <View style={styles.summaryDivider} />
+            <View style={styles.summaryCell}>
+              <Text style={styles.summaryCellLabel}>{t("worker.home.completion")}</Text>
+              <Text style={[styles.summaryCellValue, { color: C.primary }]}>{completionRate}%</Text>
+            </View>
+          </View>
+        </Pressable>
 
         {/* Quick actions */}
         <View style={styles.quickActionsRow}>
@@ -205,31 +310,29 @@ export default function WorkerHomeScreen() {
         <View style={[styles.chartCard, workerShadowSoft]}>
           <View style={styles.chartHeader}>
             <View>
-              <Text style={styles.chartTitle}>Biểu đồ doanh thu tuần</Text>
-              <Text style={styles.chartSubtitle}>7 ngày gần nhất</Text>
+              <Text style={styles.chartTitle}>{t("worker.home.chartTitle")}</Text>
+              <Text style={styles.chartSubtitle}>{t("worker.home.chartSubtitle")}</Text>
             </View>
             <Pressable style={styles.chartFilterBtn}>
-              <Text style={styles.chartFilterText}>7 ngày</Text>
+              <Text style={styles.chartFilterText}>{t("worker.home.chartFilter")}</Text>
               <Ionicons name="chevron-down" size={14} color={C.primary} />
             </Pressable>
           </View>
           <View style={styles.chartWrap}>
-            {revenueTrend.map((item, idx) => {
-              const heightPct = Math.max(12, (item.value / maxRevenue) * 100);
-              const isPeak = item.value === maxRevenue;
+            {incomeStats.chart7d.map((item, idx) => {
+              const heightPct = Math.max(8, (item.value / maxChart) * 100);
+              const isPeak = item.value > 0 && item.value === Math.max(...incomeStats.chart7d.map((p) => p.value));
               return (
-                <View key={`${item.label}-${idx}`} style={styles.barItem}>
+                <View key={`${item.dateKey}-${idx}`} style={styles.barItem}>
                   <View style={styles.barTrack}>
                     <LinearGradient
-                      colors={isPeak ? [C.primary, "#14B8A6"] : ["#CBD5E1", "#94A3B8"]}
+                      colors={isPeak ? [C.primary, C.primaryLight] : ["#CBD5E1", "#94A3B8"]}
                       start={{ x: 0, y: 1 }}
                       end={{ x: 0, y: 0 }}
                       style={[styles.barFill, { height: `${heightPct}%` }]}
                     />
                   </View>
-                  <Text style={[styles.barLabel, isPeak && { color: C.primary }]}>
-                    {item.label}
-                  </Text>
+                  <Text style={[styles.barLabel, isPeak && { color: C.primary }]}>{item.label}</Text>
                 </View>
               );
             })}
@@ -238,21 +341,25 @@ export default function WorkerHomeScreen() {
 
         {/* Nearby jobs */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Việc mới gần bạn</Text>
+          <Text style={styles.sectionTitle}>{t("worker.home.nearbyJobs")}</Text>
           <Pressable>
-            <Text style={styles.sectionLink}>Xem tất cả</Text>
+            <Text style={styles.sectionLink}>{t("worker.common.seeAll")}</Text>
           </Pressable>
         </View>
 
         {openJobs.length === 0 ? (
           <View style={[styles.emptyCard, workerShadowSoft]}>
             <MaterialCommunityIcons name="clipboard-search-outline" size={36} color={C.textSubtle} />
-            <Text style={styles.emptyTitle}>Chưa có việc mới gần bạn</Text>
-            <Text style={styles.emptySub}>Hãy giữ trạng thái online để nhận việc đầu tiên.</Text>
+            <Text style={styles.emptyTitle}>{t("worker.home.emptyJobsTitle")}</Text>
+            <Text style={styles.emptySub}>{t("worker.home.emptyJobsSub")}</Text>
           </View>
         ) : (
           openJobs.map((job) => (
-            <Pressable key={job.id} style={[styles.jobCard, workerShadowSoft]}>
+            <Pressable
+            key={job.id}
+            style={[styles.jobCard, workerShadowSoft]}
+            onPress={() => navigation.navigate("WorkerOrders" as never)}
+          >
               <View style={styles.jobRow}>
                 <View style={styles.jobIconWrap}>
                   <MaterialCommunityIcons
@@ -268,7 +375,7 @@ export default function WorkerHomeScreen() {
                   <View style={styles.jobMetaRow}>
                     <Ionicons name="location-outline" size={12} color={C.textMuted} />
                     <Text style={styles.jobMetaText} numberOfLines={1}>
-                      {job.addressLabel || job.city}
+                      {localizeJobAddressLabel(job, locale) || job.city}
                     </Text>
                   </View>
                   <View style={styles.jobMetaRow}>
@@ -277,13 +384,13 @@ export default function WorkerHomeScreen() {
                   </View>
                 </View>
                 <View style={styles.jobBadge}>
-                  <Text style={styles.jobBadgeText}>Mới</Text>
+                  <Text style={styles.jobBadgeText}>{t("worker.home.jobBadgeNew")}</Text>
                 </View>
               </View>
               <View style={styles.jobBottom}>
                 <Text style={styles.jobCustomer}>{job.customerName}</Text>
                 <Pressable style={styles.jobApplyBtn}>
-                  <Text style={styles.jobApplyText}>Chào giá</Text>
+                  <Text style={styles.jobApplyText}>{t("worker.home.bidCta")}</Text>
                   <Ionicons name="arrow-forward" size={13} color="#FFFFFF" />
                 </Pressable>
               </View>
@@ -293,9 +400,9 @@ export default function WorkerHomeScreen() {
 
         {/* News */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Tin tức Partner</Text>
+          <Text style={styles.sectionTitle}>{t("worker.home.newsSection")}</Text>
           <Pressable>
-            <Text style={styles.sectionLink}>Xem thêm</Text>
+            <Text style={styles.sectionLink}>{t("worker.home.seeMore")}</Text>
           </Pressable>
         </View>
 
@@ -453,6 +560,26 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   rateBadgeText: { color: "#166534", fontWeight: "800", fontSize: 11 },
+  rateBadgeDown: {
+    backgroundColor: "#FEE2E2",
+  },
+  rateBadgeTextDown: {
+    color: "#B91C1C",
+  },
+  summaryLoading: {
+    fontSize: 12,
+    color: C.textMuted,
+  },
+  summaryWalletLine: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: C.text,
+  },
+  summaryNetHint: {
+    fontSize: 11,
+    lineHeight: 15,
+    color: C.textMuted,
+  },
   summaryRow: {
     flexDirection: "row",
     alignItems: "center",

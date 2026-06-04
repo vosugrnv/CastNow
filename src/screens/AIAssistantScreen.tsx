@@ -1,150 +1,244 @@
-import React from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useLocale } from "../contexts/LocaleContext";
+
+/** Chừa chỗ cho bottom tab (nút AI tròn + thanh tab). */
+const BOTTOM_TAB_CLEARANCE = 96;
 
 type AIAssistantScreenProps = {
   onOpenBooking: () => void;
 };
 
-const prompts = [
-  "Gợi ý dịch vụ phù hợp với nhu cầu của tôi",
-  "Tư vấn chi phí ước tính trước khi đặt",
-  "Nên chọn thợ nào cho việc gấp hôm nay?",
-];
+type ChatRole = "assistant" | "user";
 
-const conversation = [
-  {
-    id: "1",
-    role: "assistant" as const,
-    text: "Chào bạn, mình là Trợ lý AI của CastNow. Bạn muốn đăng tin tuyển mẫu hay tìm ekip chụp ảnh hôm nay?",
-  },
-  {
-    id: "2",
-    role: "user" as const,
-    text: "Tôi cần thợ sửa điều hòa đến gấp tối nay.",
-  },
-  {
-    id: "3",
-    role: "assistant" as const,
-    text: "Mình gợi ý nhóm 'Điện lạnh' và ưu tiên thợ gần bạn, đến nhanh. Bạn có muốn mình mở luôn flow đặt lịch để chọn thời gian không?",
-  },
-];
+type ChatMessage = {
+  id: string;
+  role: ChatRole;
+  text: string;
+};
+
+function buildSeedMessages(tr: (key: string) => string): ChatMessage[] {
+  return [
+    { id: "seed-a1", role: "assistant", text: tr("assistant.demoGreeting") },
+    { id: "seed-u1", role: "user", text: tr("assistant.demoUser") },
+    { id: "seed-a2", role: "assistant", text: tr("assistant.demoReply") },
+  ];
+}
+
+function isOnlySeedThread(messages: ChatMessage[]): boolean {
+  return messages.length === 0 || messages.every((m) => m.id.startsWith("seed-"));
+}
 
 export default function AIAssistantScreen({ onOpenBooking }: AIAssistantScreenProps) {
+  const { t } = useLocale();
+  const insets = useSafeAreaInsets();
+  const scrollRef = useRef<ScrollView>(null);
+
+  const prompts = React.useMemo(
+    () => [t("assistant.prompt1"), t("assistant.prompt2"), t("assistant.prompt3")],
+    [t],
+  );
+
+  const chipReplyKeys = React.useMemo(
+    () => ["assistant.chipReply1", "assistant.chipReply2", "assistant.chipReply3"] as const,
+    [],
+  );
+
+  const [messages, setMessages] = useState<ChatMessage[]>(() => buildSeedMessages(t));
+
+  useEffect(() => {
+    setMessages((prev) => (isOnlySeedThread(prev) ? buildSeedMessages(t) : prev));
+  }, [t]);
+
+  const scrollToEnd = useCallback(() => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    });
+  }, []);
+
+  useEffect(() => {
+    scrollToEnd();
+  }, [messages, scrollToEnd]);
+
+  const appendExchange = useCallback((userText: string, assistantText: string) => {
+    const base = Date.now();
+    setMessages((prev) => [
+      ...prev,
+      { id: `u-${base}`, role: "user", text: userText },
+      { id: `a-${base}`, role: "assistant", text: assistantText },
+    ]);
+  }, []);
+
+  const handleSuggestedPrompt = useCallback(
+    (index: number) => {
+      const text = prompts[index];
+      if (!text?.trim()) return;
+      const key = chipReplyKeys[index];
+      appendExchange(text.trim(), t(key));
+    },
+    [appendExchange, chipReplyKeys, prompts, t],
+  );
+
+  const [draft, setDraft] = useState("");
+  const canSend = draft.trim().length > 0;
+
+  const handleSend = useCallback(() => {
+    const text = draft.trim();
+    if (!text) return;
+    setDraft("");
+    appendExchange(text, t("assistant.followUp"));
+  }, [appendExchange, draft, t]);
+
+  const bottomPad = Math.max(insets.bottom, 10) + BOTTOM_TAB_CLEARANCE;
+
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top"]}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={styles.headerAvatar}>
-            <MaterialCommunityIcons name="robot-excited-outline" size={22} color="#0F1E4D" />
+    <SafeAreaView style={styles.flex} edges={["top"]}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 4 : 0}
+      >
+        <View style={styles.flex}>
+        <View style={styles.header}>
+          <View style={styles.headerLeft}>
+            <View style={styles.headerAvatar}>
+              <MaterialCommunityIcons name="robot-excited-outline" size={22} color="#0F1E4D" />
+            </View>
+            <View>
+              <Text style={styles.headerTitle}>{t("assistant.title")}</Text>
+              <Text style={styles.headerSubtitle}>{t("assistant.subtitle")}</Text>
+            </View>
           </View>
-          <View>
-            <Text style={styles.headerTitle}>Trợ lý AI</Text>
-            <Text style={styles.headerSubtitle}>Đang sẵn sàng tư vấn cho bạn</Text>
-          </View>
-        </View>
-        <Pressable style={styles.headerAction}>
-          <Ionicons name="ellipsis-horizontal" size={18} color="#64748B" />
-        </Pressable>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.contextCard}>
-          <View style={styles.contextBadge}>
-            <Ionicons name="sparkles" size={14} color="#6366F1" />
-            <Text style={styles.contextBadgeText}>Ngôn ngữ gợi ý</Text>
-          </View>
-          <Text style={styles.contextTitle}>Mô tả vấn đề của bạn như đang nhắn tin</Text>
-          <Text style={styles.contextText}>
-            AI sẽ hỏi tiếp để làm rõ nhu cầu, sau đó đưa bạn vào flow đặt lịch phù hợp.
-          </Text>
+          <Pressable style={styles.headerAction}>
+            <Ionicons name="ellipsis-horizontal" size={18} color="#64748B" />
+          </Pressable>
         </View>
 
-        {conversation.map((item) => (
-          <View
-            key={item.id}
-            style={[
-              styles.messageRow,
-              item.role === "user" ? styles.messageRowUser : styles.messageRowAssistant,
-            ]}
-          >
-            {item.role === "assistant" ? (
-              <View style={styles.messageAvatar}>
-                <MaterialCommunityIcons name="robot-outline" size={18} color="#0F1E4D" />
-              </View>
-            ) : null}
+        <ScrollView
+          ref={scrollRef}
+          style={styles.flex}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={scrollToEnd}
+        >
+          <View style={styles.contextCard}>
+            <View style={styles.contextBadge}>
+              <Ionicons name="sparkles" size={14} color="#6366F1" />
+              <Text style={styles.contextBadgeText}>{t("assistant.contextBadge")}</Text>
+            </View>
+            <Text style={styles.contextTitle}>{t("assistant.contextTitle")}</Text>
+            <Text style={styles.contextText}>{t("assistant.contextBody")}</Text>
+          </View>
 
+          {messages.map((item) => (
             <View
+              key={item.id}
               style={[
-                styles.messageBubble,
-                item.role === "user" ? styles.userBubble : styles.assistantBubble,
+                styles.messageRow,
+                item.role === "user" ? styles.messageRowUser : styles.messageRowAssistant,
               ]}
             >
-              <Text
+              {item.role === "assistant" ? (
+                <View style={styles.messageAvatar}>
+                  <MaterialCommunityIcons name="robot-outline" size={18} color="#0F1E4D" />
+                </View>
+              ) : null}
+
+              <View
                 style={[
-                  styles.messageText,
-                  item.role === "user" ? styles.userMessageText : styles.assistantMessageText,
+                  styles.messageBubble,
+                  item.role === "user" ? styles.userBubble : styles.assistantBubble,
                 ]}
               >
-                {item.text}
-              </Text>
+                <Text
+                  style={[
+                    styles.messageText,
+                    item.role === "user" ? styles.userMessageText : styles.assistantMessageText,
+                  ]}
+                >
+                  {item.text}
+                </Text>
+              </View>
             </View>
-          </View>
-        ))}
+          ))}
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Câu hỏi gợi ý</Text>
-          <View style={styles.promptWrap}>
-            {prompts.map((prompt) => (
-              <Pressable key={prompt} style={styles.promptChip}>
-                <Text style={styles.promptChipText}>{prompt}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.bookingCard}>
-          <View style={styles.bookingCardTop}>
-            <View style={styles.bookingIconWrap}>
-              <Ionicons name="calendar-outline" size={20} color="#16A34A" />
-            </View>
-            <View style={styles.bookingTextWrap}>
-              <Text style={styles.bookingTitle}>Mở flow đặt lịch</Text>
-              <Text style={styles.bookingText}>
-                Khi đã đủ thông tin, bạn có thể nhảy sang booking flow để chọn lịch và thợ.
-              </Text>
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>{t("assistant.suggestedQuestions")}</Text>
+            <View style={styles.promptWrap}>
+              {prompts.map((prompt, index) => (
+                <Pressable
+                  key={chipReplyKeys[index]}
+                  style={({ pressed }) => [styles.promptChip, pressed && styles.promptChipPressed]}
+                  onPress={() => handleSuggestedPrompt(index)}
+                >
+                  <Text style={styles.promptChipText}>{prompt}</Text>
+                </Pressable>
+              ))}
             </View>
           </View>
 
-          <Pressable style={styles.primaryButton} onPress={onOpenBooking}>
-            <Text style={styles.primaryButtonText}>Mở flow đặt lịch</Text>
-            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-          </Pressable>
-        </View>
-      </ScrollView>
+          <View style={styles.bookingCard}>
+            <View style={styles.bookingCardTop}>
+              <View style={styles.bookingIconWrap}>
+                <MaterialCommunityIcons name="camera-account" size={22} color="#6366F1" />
+              </View>
+              <View style={styles.bookingTextWrap}>
+                <Text style={styles.bookingTitle}>{t("assistant.openBookingTitle")}</Text>
+                <Text style={styles.bookingText}>{t("assistant.openBookingBody")}</Text>
+              </View>
+            </View>
 
-      <View style={styles.composerWrap}>
-        <View style={styles.composer}>
-          <Ionicons name="add-circle-outline" size={22} color="#94A3B8" />
-          <TextInput
-            value=""
-            editable={false}
-            placeholder="Mô tả nhu cầu của bạn..."
-            placeholderTextColor="#94A3B8"
-            style={styles.composerInput}
-          />
-          <Pressable style={styles.sendButton}>
-            <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
-          </Pressable>
+            <Pressable style={styles.primaryButton} onPress={onOpenBooking}>
+              <Text style={styles.primaryButtonText}>{t("assistant.openBookingBtn")}</Text>
+              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        </ScrollView>
+
+        <View style={[styles.composerWrap, { paddingBottom: bottomPad }]}>
+          <View style={styles.composer}>
+            <Ionicons name="add-circle-outline" size={22} color="#94A3B8" />
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder={t("assistant.inputPlaceholder")}
+              placeholderTextColor="#94A3B8"
+              style={styles.composerInput}
+              multiline
+              maxLength={2000}
+              returnKeyType="default"
+              blurOnSubmit={false}
+            />
+            <Pressable
+              style={[styles.sendButton, !canSend && styles.sendButtonDisabled]}
+              onPress={handleSend}
+              disabled={!canSend}
+            >
+              <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
+            </Pressable>
+          </View>
         </View>
-      </View>
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  flex: {
     flex: 1,
     backgroundColor: "#F6F7FB",
   },
@@ -194,7 +288,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 6,
-    paddingBottom: 150,
+    paddingBottom: 16,
   },
   contextCard: {
     backgroundColor: "#0F1E4D",
@@ -299,6 +393,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 11,
   },
+  promptChipPressed: {
+    backgroundColor: "#EEF2FF",
+    borderColor: "#C7D2FE",
+  },
   promptChipText: {
     color: "#334155",
     fontSize: 14,
@@ -323,7 +421,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#ECFDF3",
+    backgroundColor: "#EEF2FF",
   },
   bookingTextWrap: {
     flex: 1,
@@ -344,7 +442,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
     minHeight: 52,
     borderRadius: 999,
-    backgroundColor: "#16A34A",
+    backgroundColor: "#6366F1",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -356,27 +454,33 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   composerWrap: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    bottom: 18,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    backgroundColor: "#F6F7FB",
+    borderTopWidth: 1,
+    borderTopColor: "#E8EDF5",
   },
   composer: {
-    minHeight: 58,
+    minHeight: 52,
+    maxHeight: 120,
     borderRadius: 20,
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
     borderColor: "#E8EDF5",
     paddingLeft: 14,
     paddingRight: 8,
+    paddingVertical: 8,
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-end",
     gap: 10,
   },
   composerInput: {
     flex: 1,
     color: "#1F2937",
     fontSize: 15,
+    lineHeight: 22,
+    maxHeight: 104,
+    paddingVertical: 6,
   },
   sendButton: {
     width: 40,
@@ -385,5 +489,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#0F1E4D",
+  },
+  sendButtonDisabled: {
+    opacity: 0.45,
   },
 });

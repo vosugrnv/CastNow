@@ -1,0 +1,159 @@
+CastNow — Push notification (Expo Push API)
+
+Điều kiện app
+-----------
+1) KHÔNG dùng Expo Go trên Android cho remote push (từ SDK 53 đã bỏ). Cần:
+   - APK/AAB từ EAS (profile preview/production), hoặc
+   - Development build (`expo-dev-client`).
+2) iOS: máy thật hoặc bản build có APNs; Simulator không nhận push token thật.
+3) Đã có `google-services.json` + `GoogleService-Info.plist` trong repo và `app.json` trỏ `googleServicesFile` (Android FCM qua Expo).
+4) `app.json` đã có plugin `expo-notifications` + `extra.eas.projectId` — app lưu token vào `profiles.push_token` khi đăng nhập.
+5) **Android — FCM trên Expo (bắt buộc để Expo Push gửi được xuống máy):** chỉ embed `google-services.json` trong APK **chưa đủ**. Expo cloud cần **Google Service Account JSON (FCM V1)** đã upload vào **EAS / expo.dev** cho app `com.castnow`. Nếu API Expo trả lỗi kiểu *Unable to retrieve the FCM server key* / `InvalidCredentials`:
+   - Firebase Console → Project settings → **Service accounts** → **Generate new private key** (file JSON — đừng commit git).
+   - Chạy `eas credentials` → **Android** → **Google Service Account** → quản lý **FCM V1** → **Upload** file JSON đó.
+     Hoặc: https://expo.dev → project **castnow** → **Credentials** → Android → cấu hình FCM / Service Account.
+   - Tài liệu: https://docs.expo.dev/push-notifications/fcm-credentials/
+   - Sau khi upload, **không bắt buộc** build lại APK để test gửi push (credentials nằm phía Expo); nếu vẫn lỗi, build lại sau khi đã cấu hình.
+
+6) **iOS — APNs trên Expo (bắt buộc để Expo Push gửi được xuống máy iPhone):**
+   Khác Android: **không** upload FCM Service Account cho iOS. Expo dùng **Apple Push Notification service (APNs)**.
+   - Trên **Apple Developer** (https://developer.apple.com):
+     a) **Identifiers** → App ID `com.castnow` (bundle giống `app.json` ios.bundleIdentifier) → bật capability **Push Notifications** → Save.
+     b) **Keys** → **+** tạo key mới → tick **Apple Push Notifications service (APNs)** → Continue → Register → **Download** file `.p8` (chỉ tải được **một lần**; lưu an toàn, không commit git).
+        Ghi lại **Key ID** (10 ký tự) và **Team ID** (Apple Developer → Membership / Account → Team ID).
+   - Tối đa **2** APN keys cho cả tài khoản Apple; **một key .p8** có thể dùng cho nhiều app.
+   - Trên **Expo / EAS**:
+     Chạy `eas credentials` → **iOS** → chọn **build profile** bạn dùng (`preview` hoặc `production`) → mục **Push Notifications** (APNs) → **Set up** / **Upload**:
+     đường dẫn tới file `.p8`, nhập **Key ID** và **Apple Team ID** theo prompt.
+     Hoặc: https://expo.dev → account **thienkhong21** → project **castnow** → **Credentials** → iOS → cấu hình Push / APNs.
+   - Tài liệu: https://docs.expo.dev/push-notifications/sending-notifications/ và https://docs.expo.dev/app-signing/app-credentials/#ios (mục Push Notification keys).
+   - **Sau khi gắn APNs lần đầu**, nếu profile provisioning cũ **chưa** có Push capability, nên **`eas build -p ios --profile preview`** (hoặc profile bạn dùng) để IPA mới khớp entitlement.
+   - Test: cài bản iOS lên **máy thật** → đăng nhập → cho phép thông báo → kiểm tra `profiles.push_token` có `ExponentPushToken[...]` →
+     `npm run test:expo-push-notify -- <uuid-profiles.id>` giống Android.
+   - Lỗi phía Expo (logs / response) kiểu APNs / credentials → kiểm tra lại `.p8` + Key ID + Team ID + App ID đã bật Push; không nhầm với lỗi FCM của Android.
+
+Backend (Supabase)
+-----------
+A) Tạo secret webhook (cùng giá trị sẽ gửi trong header HTTP của Webhook):
+
+   Trong .env (local, không commit nếu repo public):
+     NOTIFY_PUSH_WEBHOOK_SECRET=<chuỗi ngẫu nhiên dài>
+
+   Deploy function + secret:
+     bash scripts/deploy-expo-push-notify.sh
+     (hoặc: npm run deploy:expo-push-notify — luôn chạy trong thư mục gốc repo CastNow)
+
+   Nếu gặp 403 "necessary privileges": đăng nhập CLI đúng tài khoản sở hữu project, hoặc dùng token:
+     npm run supabase:logout
+     npm run supabase:login
+     (CLI không cài global thì KHÔNG gõ lệnh `supabase` trần — dùng npm run ở trên hoặc `npx supabase login`)
+
+   Hoặc tạo Access Token (Dashboard → Account → Access Tokens), rồi trong cùng terminal:
+     export SUPABASE_ACCESS_TOKEN="..."
+     npm run deploy:expo-push-notify
+
+   Có thể thêm SUPABASE_ACCESS_TOKEN vào .env (không commit) — script deploy đọc .env và export biến trước khi gọi supabase.
+
+B) Tạo Database Webhook + header bảo mật (làm trên Supabase Dashboard)
+
+   Trước khi tạo webhook: đã deploy function và secret (bước A). Project ref của bạn nằm trong
+   EXPO_PUBLIC_SUPABASE_URL (phần trước .supabase.co), ví dụ: haqjormtknleryjztksd
+
+   B1) Mở project CastNow trên https://supabase.com/dashboard
+
+   B2) Vào Database Webhooks (UI có thể là một trong các đường sau — chọn cái bạn thấy):
+       - Cột trái: Database → mục PLATFORM → "Database Webhooks"
+       - Hoặc: Integrations → Database Webhooks
+       - Hoặc ô tìm kiếm trên Dashboard: gõ "webhooks"
+
+   B3) Bấm nút tạo mới (Create / New webhook / Add webhook — tên nút tùy phiên bản).
+
+   B4) Đặt tên gợi nhớ, ví dụ: castnow-expo-push-on-notification
+
+   B5) Chọn bảng & sự kiện:
+       - Schema: public
+       - Table: app_notifications
+       - Events: chỉ bật INSERT (bỏ UPDATE/DELETE nếu không cần)
+
+   B6) Chọn loại gọi ra ngoài — thường là "HTTP Request" / "HTTP Webhook" / "Send HTTP request"
+       (mục tiêu là POST tới URL Edge Function của bạn, không nhất thiết chọn "invoke edge function"
+       nếu giao diện không cho thêm header tùy ý).
+
+   B7) URL (Request URL / Endpoint):
+       https://<PROJECT_REF>.supabase.co/functions/v1/expo-push-notify
+       Thay <PROJECT_REF> bằng ref thật (vd. haqjormtknleryjztksd).
+
+   B8) Method: POST (mặc định thường đã là POST).
+
+   B9) HTTP Headers — đây là bước "x-castnow-notify-secret":
+       - Tìm mục kiểu "Headers", "HTTP Headers", "Additional headers", "Custom headers"
+       - Bấm Add header / + (tùy UI)
+       - Header name (tên):   x-castnow-notify-secret
+       - Header value (giá trị): dán NGUYÊN VĂN dòng sau dấu = trong file .env của bạn:
+             NOTIFY_PUSH_WEBHOOK_SECRET=.....
+         (chỉ phần sau dấu =, không có dấu ngoặc, không thêm dấu cách đầu/cuối)
+       - Phải TRÙNG KHỚP với biến NOTIFY_PUSH_WEBHOOK_SECRET đã deploy bằng:
+             npm run deploy:expo-push-notify
+
+   B10) Lưu / Create webhook. Nếu có nút "Test" hoặc "Send test event", có thể thử sau khi đã có
+        ít nhất một dòng app_notifications hợp lệ (có target_user_id + user đó có push_token).
+
+   Ghi chú: Một số phiên bản UI gộp header trong phần "Advanced". Nếu không thấy chỗ nhập header,
+   hãy chụp màn hình bước tạo webhook hoặc đổi sang loại webhook "HTTP" có phần custom headers.
+
+C) Chỉ gửi push khi bản ghi có `target_user_id` (thông báo theo user). Hàng chỉ có `target_city` sẽ bị bỏ qua.
+
+Gửi thử từ máy (curl)
+-----------
+curl -sS -X POST "https://<PROJECT_REF>.supabase.co/functions/v1/expo-push-notify" \
+  -H "Content-Type: application/json" \
+  -H "x-castnow-notify-secret: <NOTIFY_PUSH_WEBHOOK_SECRET>" \
+  -d '{"type":"INSERT","table":"app_notifications","record":{"id":"00000000-0000-4000-8000-000000000001","target_user_id":"<uuid-user>","title":"Test","body":"Hello","payload":{}}}'
+
+Gửi thử bằng Node (đọc .env, tránh lỗi nháy shell)
+-----------
+  cd /path/to/CastNow
+  npm run test:expo-push-notify -- YOUR_UUID
+  (YOUR_UUID = cột id trong Table Editor profiles — copy dán nguyên, không gõ ký tự < >)
+
+  # tuỳ chọn tiêu đề + nội dung:
+  npm run test:expo-push-notify -- YOUR_UUID "Tiêu đề" "Nội dung"
+
+Phía server đã có sẵn trong app (client): `sendPushToUser` / `sendPushNotification` trong NotificationContext.tsx — có thể gọi từ code khác nếu không dùng webhook.
+
+=== Các bước tiếp theo (sau khi deploy function xong) ===
+
+D1) Kiểm tra trên Supabase Dashboard
+    - Edge Functions: có function `expo-push-notify`, có thể mở Logs sau khi test.
+    - Database → Webhooks: webhook trỏ `app_notifications` + INSERT + URL đủ
+      `.../functions/v1/expo-push-notify` + header `x-castnow-notify-secret` trùng .env.
+
+D2) Build / cài app lên máy thật (bắt buộc cho remote push thật)
+    - Android: không dùng Expo Go cho push (SDK 53+); dùng APK/AAB EAS hoặc dev client.
+    - iOS: máy thật hoặc TestFlight/build có APNs; Simulator không có push token đầy đủ.
+    - Sau khi cài bản MỚI (có plugin expo-notifications + googleServices trong native build).
+
+D3) Trên điện thoại
+    - Mở CastNow → đăng nhập tài khoản test.
+    - Cho phép thông báo khi hệ điều hành hỏi.
+    - (Tuỳ chọn) Supabase → Table Editor → `profiles` → tìm user → cột `push_token` phải có
+      giá trị dạng `ExponentPushToken[...]` sau vài giây. Nếu null: xem lại quyền + build + máy thật.
+
+D4) Gửi thử push (chọn một cách)
+
+    Cách A — Gọi thẳng Edge (không qua webhook), kiểm tra Expo + token:
+      Thay PROJECT_REF, SECRET, USER_UUID (profiles.id = auth user id trong app CastNow):
+      (xem mục "Gửi thử từ máy" phía trên — curl mẫu)
+
+    Cách B — Qua Webhook (giống production):
+      Trong SQL Editor (hoặc Table Editor insert row), INSERT một dòng `app_notifications` có:
+      - target_user_id = UUID user vừa có push_token
+      - event_type, title, body, payload (jsonb) theo schema bảng
+      Sau vài giây xem điện thoại có notification; xem Edge Function Logs nếu không có.
+
+D5) Nếu không thấy push
+    - Logs Edge Function `expo-push-notify`: 401 → secret header sai; 502 → Expo từ chối body/token.
+    - **Android:** JSON `expo.data.status: error` + *FCM server key* / `InvalidCredentials` → chưa upload **FCM V1 Service Account** lên EAS (mục 5), không phải lỗi Supabase anon key.
+    - **iPhone:** lỗi credentials / APNs / `DeviceNotRegistered` (token hết hạn sau cài lại app) → xem mục **6** (APNs `.p8` + Key ID + Team ID trên EAS; App ID `com.castnow` bật Push; build IPA sau khi thêm capability nếu cần).
+    - profiles.push_token null → app chưa đăng ký token (máy ảo / Expo Go Android / iOS Simulator / chưa cấp quyền).
+    - Webhook không chạy → kiểm tra webhook enabled, URL, method POST.

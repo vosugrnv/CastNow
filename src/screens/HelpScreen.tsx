@@ -2,20 +2,27 @@ import { Feather, Ionicons } from "@expo/vector-icons";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import React from "react";
+import React, { useState } from "react";
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { AccountStackParamList } from "../navigation/accountStackTypes";
+import { useLocale } from "../contexts/LocaleContext";
 
 export default function HelpScreen() {
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const tabNav = navigation.getParent();
+  const [faqExpanded, setFaqExpanded] = useState<string | null>("1");
 
   const handleBack = () => {
-    navigation.goBack();
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    navigation.navigate("AccountMain");
   };
 
   const handleOpenKai = () => {
@@ -23,11 +30,11 @@ export default function HelpScreen() {
   };
 
   const handleOpenBenefits = () => {
-    Alert.alert("Lợi ích CastNow", "Nội dung sẽ được cập nhật sau.");
+    Alert.alert(t("account.aboutTitle"), t("account.comingSoon"));
   };
 
-  const handleOpenFaq = () => {
-    Alert.alert("Câu hỏi thường gặp", "Nội dung sẽ được cập nhật sau.");
+  const focusFaq = () => {
+    setFaqExpanded("1");
   };
 
   const handleSendEmail = () => {
@@ -47,7 +54,7 @@ export default function HelpScreen() {
           <TouchableOpacity style={styles.backButton} activeOpacity={0.8} onPress={handleBack}>
             <Ionicons name="arrow-back" size={24} color="#172133" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Trợ giúp</Text>
+          <Text style={styles.headerTitle}>{t("misc.helpTitle")}</Text>
         </View>
 
         {/* Hero gọn — một hàng, không chiếm nửa màn hình */}
@@ -57,22 +64,47 @@ export default function HelpScreen() {
               <Ionicons name="headset" size={36} color="#C65A00" />
             </View>
             <View style={styles.heroTextCol}>
-              <Text style={styles.heroTitle}>Hỗ trợ nhanh chóng</Text>
-              <Text style={styles.heroDesc}>
-                Xem FAQ, gửi email hoặc mở trợ lý AI (KAI) từ nút ở thanh điều hướng bên dưới.
-              </Text>
+              <Text style={styles.heroTitle}>{t("help.heroTitle")}</Text>
+              <Text style={styles.heroDesc}>{t("help.heroDesc")}</Text>
             </View>
           </View>
           <View style={styles.quickActions}>
-            <Pressable style={styles.quickChip} onPress={handleOpenFaq}>
+            <Pressable style={styles.quickChip} onPress={focusFaq}>
               <Feather name="help-circle" size={16} color="#4F46E5" />
-              <Text style={styles.quickChipText}>FAQ</Text>
+              <Text style={styles.quickChipText}>{t("help.faq")}</Text>
             </Pressable>
             <Pressable style={styles.quickChip} onPress={handleSendEmail}>
               <Ionicons name="mail-outline" size={16} color="#4F46E5" />
-              <Text style={styles.quickChipText}>Email</Text>
+              <Text style={styles.quickChipText}>{t("help.email")}</Text>
             </Pressable>
           </View>
+        </View>
+
+        <View style={styles.faqCard}>
+          <Text style={styles.faqSectionTitle}>{t("help.faqSectionTitle")}</Text>
+          <Text style={styles.faqSectionSub}>{t("help.faqSectionSub")}</Text>
+          {(["1", "2", "3"] as const).map((id) => {
+            const open = faqExpanded === id;
+            return (
+              <Pressable
+                key={id}
+                style={({ pressed }) => [styles.faqRow, pressed && styles.faqRowPressed]}
+                onPress={() => setFaqExpanded(open ? null : id)}
+              >
+                <View style={styles.faqQWrap}>
+                  <Text style={styles.faqQ}>
+                    {id === "1" ? t("help.faq1q") : id === "2" ? t("help.faq2q") : t("help.faq3q")}
+                  </Text>
+                  <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color="#64748B" />
+                </View>
+                {open ? (
+                  <Text style={styles.faqA}>
+                    {id === "1" ? t("help.faq1a") : id === "2" ? t("help.faq2a") : t("help.faq3a")}
+                  </Text>
+                ) : null}
+              </Pressable>
+            );
+          })}
         </View>
 
         {/* Một vùng KAI duy nhất — không lặp với tab Trợ lý AI */}
@@ -82,43 +114,29 @@ export default function HelpScreen() {
               <Ionicons name="sparkles" size={18} color="#6366F1" />
             </View>
             <View style={styles.kaiHeaderText}>
-              <Text style={styles.kaiTitle}>KAI — trợ lý AI</Text>
-              <Text style={styles.kaiDesc}>Hỏi đáp nhanh, gợi ý cách dùng ứng dụng.</Text>
+              <Text style={styles.kaiTitle}>{t("help.kaiTitle")}</Text>
+              <Text style={styles.kaiDesc}>{t("help.kaiDesc")}</Text>
             </View>
           </View>
           <TouchableOpacity style={styles.kaiButton} activeOpacity={0.86} onPress={handleOpenKai}>
-            <Text style={styles.kaiButtonText}>Mở KAI</Text>
+            <Text style={styles.kaiButtonText}>{t("help.kaiOpen")}</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.sectionCard}>
-          <TouchableOpacity
-            style={[styles.optionRow, styles.optionRowBorder]}
-            activeOpacity={0.82}
-            onPress={handleOpenBenefits}
-          >
+          <TouchableOpacity style={styles.optionRow} activeOpacity={0.82} onPress={handleOpenBenefits}>
             <View style={styles.optionLeft}>
               <View style={styles.optionIconWrap}>
                 <Ionicons name="thumbs-up" size={19} color="#4F46E5" />
               </View>
-              <Text style={styles.optionLabel}>Lợi ích khi dùng CastNow</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={20} color="#98A2B3" />
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.optionRow} activeOpacity={0.82} onPress={handleOpenFaq}>
-            <View style={styles.optionLeft}>
-              <View style={styles.optionIconWrap}>
-                <Feather name="help-circle" size={19} color="#6366F1" />
-              </View>
-              <Text style={styles.optionLabel}>Câu hỏi thường gặp</Text>
+              <Text style={styles.optionLabel}>{t("help.benefits")}</Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color="#98A2B3" />
           </TouchableOpacity>
         </View>
 
         <TouchableOpacity style={styles.emailCard} activeOpacity={0.82} onPress={handleSendEmail}>
-          <Text style={styles.emailLabel}>Gửi email</Text>
+          <Text style={styles.emailLabel}>{t("help.sendEmail")}</Text>
           <View style={styles.emailRight}>
             <Text style={styles.emailValue} numberOfLines={1}>
               support@castnow.vn
@@ -236,6 +254,70 @@ const styles = StyleSheet.create({
     color: "#4F46E5",
   },
 
+  faqCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#EBECEF",
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 8,
+    marginBottom: 14,
+    shadowColor: "#101828",
+    shadowOpacity: 0.03,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
+  },
+
+  faqSectionTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: "#182230",
+    marginBottom: 6,
+    letterSpacing: -0.2,
+  },
+
+  faqSectionSub: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: "#667085",
+    marginBottom: 10,
+    fontWeight: "600",
+  },
+
+  faqRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "#F1F2F4",
+    paddingVertical: 12,
+  },
+
+  faqRowPressed: {
+    backgroundColor: "rgba(79, 70, 229, 0.04)",
+  },
+
+  faqQWrap: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+
+  faqQ: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#344054",
+    lineHeight: 20,
+  },
+
+  faqA: {
+    marginTop: 10,
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: "600",
+    color: "#475467",
+  },
+
   kaiCard: {
     backgroundColor: "#DDF3E6",
     borderRadius: 20,
@@ -314,11 +396,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-  },
-
-  optionRowBorder: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#F1F2F4",
   },
 
   optionLeft: {

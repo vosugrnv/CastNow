@@ -1,19 +1,21 @@
 import { Platform } from "react-native";
 
 /**
- * CastNow Partner — tách biệt khách: slate + cyan + violet accent (không dùng cam khách).
+ * CastNow Partner — slate + indigo (cùng tone tím/trang chủ khách), violet accent phụ.
  */
 export const workerColors = {
-  primary: "#0891B2",
-  primaryDeep: "#0E7490",
-  primarySoft: "#CFFAFE",
-  primaryFaint: "#ECFEFF",
+  /** Giữ khớp gradient HomeScreen: #4F46E5 → #6366F1 → #A5B4FC */
+  primaryDeep: "#4F46E5",
+  primary: "#6366F1",
+  primaryLight: "#A5B4FC",
+  primarySoft: "#C7D2FE",
+  primaryFaint: "#EEF2FF",
 
   accent: "#7C3AED",
   accentSoft: "#EDE9FE",
 
   danger: "#EF4444",
-  success: "#0D9488",
+  success: "#059669",
 
   bg: "#F1F5F9",
   surface: "#FFFFFF",
