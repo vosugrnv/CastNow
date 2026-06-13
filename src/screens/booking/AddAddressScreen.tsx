@@ -15,6 +15,11 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
 import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../../components/ImeSafeTextInput";
 import { persistNewBookingAddress } from "../../lib/bookingAddresses";
+import {
+  isMapboxGeocodingConfigured,
+  searchMapboxAddressSuggestions,
+  type MapboxAddressSuggestion,
+} from "../../lib/mapboxGeocoding";
 import { isValidPersonName, isValidPlaceLabel, usePersonNameInput } from "../../lib/personName";
 import { useLocale } from "../../contexts/LocaleContext";
 import { useUser } from "../../contexts/UserContext";
@@ -57,6 +62,12 @@ export function AddAddressScreen({ navigation }: Props) {
   const [imeTick, bumpIme] = useReducer((n) => n + 1, 0);
   const [phone, setPhone] = useState("");
   const [saveLoading, setSaveLoading] = useState(false);
+  const [detailQuery, setDetailQuery] = useState("");
+  const [addrSuggestions, setAddrSuggestions] = useState<MapboxAddressSuggestion[]>([]);
+  const [addrSuggestLoading, setAddrSuggestLoading] = useState(false);
+  /** Gợi ý đã chọn — ưu tiên khi lưu; nếu null sẽ forward-geocode từ dòng địa chỉ (Mapbox). */
+  const pickedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const suggestAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (phoneSeededRef.current) return;
@@ -66,6 +77,38 @@ export function AddAddressScreen({ navigation }: Props) {
       phoneSeededRef.current = true;
     }
   }, [user?.phoneNumber]);
+
+  useEffect(() => {
+    if (!isMapboxGeocodingConfigured()) {
+      setAddrSuggestions([]);
+      return;
+    }
+    const q = detailQuery.trim();
+    if (q.length < 3) {
+      setAddrSuggestions([]);
+      return;
+    }
+    suggestAbortRef.current?.abort();
+    const ac = new AbortController();
+    suggestAbortRef.current = ac;
+    const timer = setTimeout(() => {
+      setAddrSuggestLoading(true);
+      void searchMapboxAddressSuggestions(q, { limit: 6, signal: ac.signal })
+        .then((rows) => {
+          if (!ac.signal.aborted) setAddrSuggestions(rows);
+        })
+        .catch(() => {
+          if (!ac.signal.aborted) setAddrSuggestions([]);
+        })
+        .finally(() => {
+          if (!ac.signal.aborted) setAddrSuggestLoading(false);
+        });
+    }, 420);
+    return () => {
+      clearTimeout(timer);
+      ac.abort();
+    };
+  }, [detailQuery]);
 
   const addressDetailStyle = useMemo(() => [styles.input, styles.textArea], []);
   const addressNoteStyle = useMemo(() => [styles.input, styles.textAreaSmall], []);
@@ -93,15 +136,32 @@ export function AddAddressScreen({ navigation }: Props) {
       return;
     }
 
+    const line = detailLive.current.trim();
+    let lat = DEFAULT_COORDS.lat;
+    let lng = DEFAULT_COORDS.lng;
+
+    if (pickedCoordsRef.current) {
+      lat = pickedCoordsRef.current.lat;
+      lng = pickedCoordsRef.current.lng;
+    } else if (isMapboxGeocodingConfigured()) {
+      const hits = await searchMapboxAddressSuggestions(line, { limit: 1 });
+      if (!hits[0]) {
+        Alert.alert(t("booking.address.geocodeFailTitle"), t("booking.address.geocodeFailBody"));
+        return;
+      }
+      lat = hits[0].lat;
+      lng = hits[0].lng;
+    }
+
     const draft: AddressItem = {
       id: `custom-${Date.now()}`,
       label: labelField.getValue().trim(),
-      detail: detailLive.current.trim(),
+      detail: line,
       contactName: contactField.getValue().trim(),
       phone: phone.trim(),
       note: noteLive.current.trim() || undefined,
-      lat: DEFAULT_COORDS.lat,
-      lng: DEFAULT_COORDS.lng,
+      lat,
+      lng,
     };
 
     setSaveLoading(true);
@@ -149,7 +209,11 @@ export function AddAddressScreen({ navigation }: Props) {
           />
 
           <Text style={styles.fieldLabel}>{t("booking.address.detail")}</Text>
-          <Text style={styles.hintMuted}>{t("booking.address.detailOnlyHint")}</Text>
+          <Text style={styles.hintMuted}>
+            {isMapboxGeocodingConfigured()
+              ? t("booking.address.addressSearchHint")
+              : `${t("booking.address.detailOnlyHint")} ${t("booking.address.addressSearchNoTokenHint")}`}
+          </Text>
           <ImeSafeTextInput
             ref={detailInputRef}
             fieldId="address-detail"
@@ -158,10 +222,37 @@ export function AddAddressScreen({ navigation }: Props) {
             placeholderTextColor="#9CA3AF"
             onTyping={(text) => {
               detailLive.current = text;
+              setDetailQuery(text);
+              pickedCoordsRef.current = null;
               bumpIme();
             }}
             style={addressDetailStyle}
           />
+          {isMapboxGeocodingConfigured() && (addrSuggestLoading || addrSuggestions.length > 0) ? (
+            <View style={styles.suggestBox}>
+              {addrSuggestLoading ? (
+                <ActivityIndicator size="small" color={bookingTheme.colors.primary} style={{ padding: 8 }} />
+              ) : null}
+              {addrSuggestions.map((s) => (
+                <Pressable
+                  key={s.id}
+                  style={styles.suggestRow}
+                  onPress={() => {
+                    detailInputRef.current?.setNativeValue(s.label);
+                    detailLive.current = s.label;
+                    setDetailQuery(s.label);
+                    pickedCoordsRef.current = { lat: s.lat, lng: s.lng };
+                    setAddrSuggestions([]);
+                    bumpIme();
+                  }}
+                >
+                  <Text style={styles.suggestRowText} numberOfLines={3}>
+                    {s.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
 
           <View style={styles.labelRow}>
             <Text style={styles.fieldLabelInline}>{t("booking.address.contact")}</Text>
@@ -257,6 +348,22 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     marginTop: -4,
   },
+  suggestBox: {
+    marginTop: 8,
+    maxHeight: 220,
+    borderWidth: 1,
+    borderColor: bookingTheme.colors.border,
+    borderRadius: bookingTheme.radius.md,
+    backgroundColor: "#FFFFFF",
+    overflow: "hidden",
+  },
+  suggestRow: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: bookingTheme.colors.border,
+  },
+  suggestRowText: { fontSize: 14, color: bookingTheme.colors.text },
   labelRow: {
     flexDirection: "row",
     alignItems: "center",

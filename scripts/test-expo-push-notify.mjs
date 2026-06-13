@@ -59,6 +59,17 @@ if (!targetUserId) {
 
 if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetUserId)) {
   console.error("Invalid UUID:", targetUserId);
+  const looksLikePlaceholder =
+    /UUID_|YOUR_UUID|PASTE_|bảng_profiles|TRONG|CỘT|angle|example/i.test(targetUserId) ||
+    targetUserId.includes("…");
+  if (looksLikePlaceholder) {
+    console.error("");
+    console.error("Bạn đang dán chữ mẫu hướng dẫn — cần UUID thật từ Supabase:");
+    console.error("  Dashboard → Table Editor → bảng profiles → cột id → Copy (dạng xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).");
+    console.error("Ví dụ lệnh (thay bằng id thật của bạn):");
+    console.error("  npm run test:expo-push-notify -- a1b2c3d4-e5f6-4789-a012-ef1234567890");
+    console.error("");
+  }
   process.exit(1);
 }
 
@@ -118,6 +129,43 @@ if (
   console.error(
     "\n→ profiles.id này không có push_token. Dùng đúng UUID của dòng profiles có ExponentPushToken[...] (Table Editor), không dùng UUID ví dụ trong tài liệu.\n",
   );
+}
+
+/** Expo trả `data` là object (1 tin) hoặc mảng (nhiều tin). */
+function expoFirstData(expo) {
+  if (!expo || typeof expo !== "object" || expo.data === undefined) return null;
+  const d = expo.data;
+  if (Array.isArray(d)) return d[0] ?? null;
+  if (typeof d === "object") return d;
+  return null;
+}
+
+const first = json && typeof json === "object" ? expoFirstData(json.expo) : null;
+if (first && first.status === "error") {
+  console.error("\n→ Expo từ chối / lỗi gửi:", first.message ?? first, "\n");
+  process.exit(1);
+}
+
+if (
+  json &&
+  typeof json === "object" &&
+  json.ok === true &&
+  first &&
+  first.status === "ok"
+) {
+  console.log(`
+→ Expo đã nhận tin (ok). Nếu máy thật KHÔNG thấy thông báo, kiểm tra:
+
+  1) Đúng máy + đúng user: mở CastNow trên máy đó → đăng nhập đúng tài khoản có UUID vừa test → Cài đặt → Thông báo → bật hết cho CastNow (Android: không tắt «tiết kiệm pin» chặn nền nếu cần).
+
+  2) Token trong DB phải là của bản cài hiện tại: sau khi cài APK mới / gỡ app / đổi máy → đăng nhập lại → Supabase Table Editor → profiles → dòng user đó → push_token phải là ExponentPushToken[...] và thay đổi khi đăng nhập lại.
+
+  3) Android: FCM V1 (Service Account JSON) đã upload lên expo.dev → Credentials (com.castnow)? Xem scripts/HUONG_DAN_EXPO_PUSH.txt mục 5.
+
+  4) Thử khóa màn hình vài giây; tắt «Không làm phiền»; mở app nền rồi gửi lại test.
+
+  5) Gửi thử từ https://expo.dev/notifications (dán push_token từ DB) để tách lỗi Expo vs lỗi Edge.
+`);
 }
 
 if (!res.ok) {

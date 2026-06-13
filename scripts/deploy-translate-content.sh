@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-PROJECT_REF="${SUPABASE_PROJECT_REF:-haqjormtknleryjztksd}"
+PROJECT_REF="${SUPABASE_PROJECT_REF:-lknqendwggzqcoiyygdb}"
 FN="translate-content"
 
 echo "==> Project ref: $PROJECT_REF"
@@ -27,7 +27,7 @@ if [[ -z "${SUPABASE_ACCESS_TOKEN:-}" ]]; then
 fi
 
 echo "==> Deploy function..."
-if ! "${SUPABASE[@]}" functions deploy "$FN" --project-ref "$PROJECT_REF"; then
+if ! "${SUPABASE[@]}" functions deploy "$FN" --project-ref "$PROJECT_REF" --use-api; then
   echo ""
   echo "Deploy thất bại. Thử:"
   echo "  1) supabase login"

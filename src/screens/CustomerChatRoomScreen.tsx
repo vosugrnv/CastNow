@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { startTransition, useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -8,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
@@ -28,6 +27,7 @@ import {
   workerRadius,
   workerShadowSoft,
 } from "../theme/workerTheme";
+import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../components/ImeSafeTextInput";
 
 type Props = {
   workerId: string;
@@ -149,7 +149,9 @@ export default function CustomerChatRoomScreen({ workerId, onBack }: Props) {
 
   const customerName = (user?.displayName ?? "").trim() || t("activity.customerFallback");
 
-  const [draft, setDraft] = useState("");
+  const draftRef = useRef<ImeSafeTextInputHandle>(null);
+  const draftLiveRef = useRef("");
+  const [draftUiGen, bumpDraftUi] = useReducer((x: number) => x + 1, 0);
   const scrollRef = useRef<ScrollView | null>(null);
 
   useEffect(() => {
@@ -159,12 +161,17 @@ export default function CustomerChatRoomScreen({ workerId, onBack }: Props) {
     return () => clearTimeout(timer);
   }, [conversationMessages.length]);
 
-  const canSend = draft.trim().length > 0 && !!user?.authUid && !!canonicalJobId;
+  const canSend = useMemo(
+    () => draftLiveRef.current.trim().length > 0 && !!user?.authUid && !!canonicalJobId,
+    [draftUiGen, user?.authUid, canonicalJobId],
+  );
 
   const onSend = async () => {
-    const text = draft.trim();
+    const text = draftLiveRef.current.trim();
     if (!text || !user?.authUid || !canonicalJobId) return;
-    setDraft("");
+    draftLiveRef.current = "";
+    draftRef.current?.setNativeValue("");
+    startTransition(() => bumpDraftUi());
     try {
       await sendMessage({
         jobId: canonicalJobId,
@@ -266,9 +273,14 @@ export default function CustomerChatRoomScreen({ workerId, onBack }: Props) {
             <Pressable style={styles.composerAdd} hitSlop={8}>
               <Ionicons name="add" size={20} color={W.primary} />
             </Pressable>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
+            <ImeSafeTextInput
+              ref={draftRef}
+              remountToken={workerId}
+              initialValue=""
+              onTyping={(text) => {
+                draftLiveRef.current = text;
+                startTransition(() => bumpDraftUi());
+              }}
               placeholder={t("chat.room.inputPlaceholder")}
               placeholderTextColor={W.textSubtle}
               style={styles.composerInput}

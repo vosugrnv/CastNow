@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   Alert,
   Image,
@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import { useLocale } from "../contexts/LocaleContext";
 import { useLoginPrompt } from "../contexts/LoginPromptContext";
@@ -50,6 +50,7 @@ import { navigateHomeToChatList } from "../lib/navigateHomeTab";
 import { openLocationInExternalMaps } from "../lib/openExternalMap";
 import { canOpenBookingFlow } from "../lib/bookingAuthGate";
 import { marketplaceBidAppFeeVnd } from "../lib/marketplacePartnerFee";
+import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../components/ImeSafeTextInput";
 
 function isUuid(v: string | undefined): boolean {
   if (!v) return false;
@@ -156,6 +157,8 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
   const { requestLogin } = useLoginPrompt();
   const route = useRoute<RouteProp<CustomerTabsParamList, "Activity">>();
   const rootNavigation = useNavigation<BottomTabNavigationProp<CustomerTabsParamList>>();
+  /** Tránh `Modal` chi tiết job (native) còn hiện khi đã chuyển tab. */
+  const isActivityFocused = useIsFocused();
   const { user } = useUser();
   const { jobs, bids, messages, invoices, approveWorkerBid, customerCancelPartnerSelection, sendMessage, completeJobAsCustomer, submitBid, workerConfirmSelectionFee, workerDeclineSelection, refreshMarketplaceRemote, deleteCastingJobOpen } =
     useMarketplace();
@@ -171,9 +174,11 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
 
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeWorkerId, setActiveWorkerId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const activityDraftRef = useRef<ImeSafeTextInputHandle>(null);
+  const activityDraftLiveRef = useRef("");
+  const [activityDraftUiGen, bumpActivityDraftUi] = useReducer((x: number) => x + 1, 0);
+  const workerIntroRef = useRef<ImeSafeTextInputHandle>(null);
   const [workerQuote, setWorkerQuote] = useState("");
-  const [workerIntro, setWorkerIntro] = useState("");
   const [listTab, setListTab] = useState<ActivityListTab>("all");
   /** Làm mới countdown nút huỷ chốt (15 phút). */
   const [partnerCancelWaitTick, setPartnerCancelWaitTick] = useState(0);
@@ -382,15 +387,16 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
     return bids.find((b) => b.jobId === activeJobId && b.workerId === workerId);
   }, [activeJobId, bids, workerId]);
 
+  const workerIntroRemountToken = `${activeJobId ?? ""}-${myBidOnActiveJob?.id ?? "new"}`;
+  const workerIntroInitial = myBidOnActiveJob?.introMessage ?? "";
+
   useEffect(() => {
     if (!isWorkerPartnerView || !activeJobId) return;
     const mb = bids.find((b) => b.jobId === activeJobId && b.workerId === workerId);
     if (mb) {
       setWorkerQuote(Number(mb.quoteAmount).toLocaleString("vi-VN"));
-      setWorkerIntro(mb.introMessage ?? "");
     } else {
       setWorkerQuote("");
-      setWorkerIntro("");
     }
   }, [isWorkerPartnerView, activeJobId, bids, workerId]);
 
@@ -576,7 +582,7 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
   );
 
   const sendChatMessage = async () => {
-    const text = draft.trim();
+    const text = activityDraftLiveRef.current.trim();
     if (!text) return;
     if (isWorkerPartnerView) {
       if (!workerId || !activeJob) return;
@@ -609,7 +615,9 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
         text,
       });
     }
-    setDraft("");
+    activityDraftLiveRef.current = "";
+    activityDraftRef.current?.setNativeValue("");
+    startTransition(() => bumpActivityDraftUi());
   };
 
   const submitWorkerBid = async () => {
@@ -623,7 +631,7 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
       Alert.alert(t("common.castnow"), t("activity.worker.alertPrice"));
       return;
     }
-    const intro = workerIntro.trim();
+    const intro = (workerIntroRef.current?.getValue() ?? "").trim();
     if (intro.length < 10) {
       Alert.alert(t("activity.worker.alertIntroTitle"), t("activity.worker.alertIntroBody"));
       return;
@@ -647,7 +655,12 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
     }
   };
 
-  const canSendChat = isWorkerPartnerView ? !!workerId : !!activeWorkerId;
+  const canSendChat = useMemo(
+    () =>
+      activityDraftLiveRef.current.trim().length > 0 &&
+      (isWorkerPartnerView ? !!workerId : !!activeWorkerId),
+    [activityDraftUiGen, isWorkerPartnerView, workerId, activeWorkerId],
+  );
 
   const emptyListMessage = useMemo(() => {
     if (displayJobs.length > 0) return null;
@@ -968,7 +981,12 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
           : null}
       </ScrollView>
 
-      <Modal visible={!!activeJob} transparent animationType="slide" onRequestClose={() => setActiveJobId(null)}>
+      <Modal
+        visible={!!activeJob && isActivityFocused}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setActiveJobId(null)}
+      >
         <View style={styles.modalOverlay}>
           <Pressable style={styles.modalBackdrop} onPress={() => setActiveJobId(null)} />
           <View style={styles.modalSheet}>
@@ -1029,9 +1047,10 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
                     <Text style={[styles.workerFieldLabel, { marginTop: 10 }]}>
                       {t("activity.worker.introLabel")}
                     </Text>
-                    <TextInput
-                      value={workerIntro}
-                      onChangeText={setWorkerIntro}
+                    <ImeSafeTextInput
+                      ref={workerIntroRef}
+                      remountToken={workerIntroRemountToken}
+                      initialValue={workerIntroInitial}
                       placeholder={t("activity.worker.introPlaceholder")}
                       placeholderTextColor="#94A3B8"
                       multiline
@@ -1306,9 +1325,14 @@ export default function ActivityScreen({ tabActivityOpenJobId }: ActivityScreenP
             ) : null}
 
             <View style={styles.composer}>
-              <TextInput
-                value={draft}
-                onChangeText={setDraft}
+              <ImeSafeTextInput
+                ref={activityDraftRef}
+                remountToken={`${activeJobId ?? ""}\u001f${activeWorkerId ?? ""}\u001f${isWorkerPartnerView ? "w" : "c"}`}
+                initialValue=""
+                onTyping={(text) => {
+                  activityDraftLiveRef.current = text;
+                  startTransition(() => bumpActivityDraftUi());
+                }}
                 placeholder={
                   isWorkerPartnerView ? t("activity.worker.chatPlaceholder") : t("activity.chatPlaceholder")
                 }

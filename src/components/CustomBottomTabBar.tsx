@@ -68,7 +68,6 @@ const tabLabelKeys: Record<TabRouteName, string> = {
 /** Tab ẩn khi stack con đang fullscreen — đồng bộ BottomTabs + không phụ thuộc descriptor.tabBarStyle. */
 const ACCOUNT_FULLSCREEN_ROUTES = new Set([
   "Help",
-  "WorkerApp",
   "MemberInfo",
   "CPointsHistory",
   "CPointsHowTo",
@@ -135,11 +134,10 @@ function shouldHideTabBarForRoute(activeRoute: Route<string> | undefined): boole
 export default function CustomBottomTabBar({ state, navigation, descriptors }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { t } = useLocale();
-  const { mode, isWorkerEnabled } = useAppMode();
-  const isWorker = isWorkerEnabled && mode === "worker";
+  const { isWorkerEnabled } = useAppMode();
   const tabs: TabConfig[] = tabMeta.map((tab) => {
     const labelKey =
-      tab.key === "Activity" && isWorker ? "tabs.activityWorker" : tabLabelKeys[tab.key];
+      tab.key === "Activity" && isWorkerEnabled ? "tabs.activityWorker" : tabLabelKeys[tab.key];
     return {
       ...tab,
       label: t(labelKey),
@@ -169,13 +167,21 @@ export default function CustomBottomTabBar({ state, navigation, descriptors }: B
           const isFocused = activeTab === tab.key;
 
           const onPress = () => {
+            const targetKey = state.routes.find((route) => route.name === tab.key)?.key;
             const event = navigation.emit({
               type: "tabPress",
-              target: state.routes.find((route) => route.name === tab.key)?.key,
+              target: targetKey,
               canPreventDefault: true,
             });
+            if (event.defaultPrevented) return;
 
-            if (!isFocused && !event.defaultPrevented) {
+            /** Tab Tài khoản luôn về `AccountMain` — đồng bộ với thói quen «chạm tab = về gốc». */
+            if (tab.key === "Account") {
+              navigation.navigate("Account", { screen: "AccountMain" });
+              return;
+            }
+
+            if (!isFocused) {
               navigation.navigate(tab.key);
             }
           };

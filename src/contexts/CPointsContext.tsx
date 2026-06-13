@@ -15,7 +15,10 @@ import {
   tierFromLifetimePoints,
   type LoyaltyTierKey,
 } from "../lib/cPoints";
+import { insertAppNotification } from "../lib/supabaseService";
+import { isSupabaseConfigured } from "../lib/supabase";
 import { isCastNowPartner } from "../lib/partnerAccess";
+import { useLocale } from "./LocaleContext";
 import { useMarketplace } from "./MarketplaceContext";
 import { useUser } from "./UserContext";
 
@@ -84,6 +87,7 @@ async function saveStore(uid: string, store: CPointsStore): Promise<void> {
 
 export function CPointsProvider({ children }: { children: React.ReactNode }) {
   const { user } = useUser();
+  const { t } = useLocale();
   const { jobs, bids } = useMarketplace();
   const uid = user?.authUid;
   const isPartner = isCastNowPartner(user);
@@ -111,6 +115,8 @@ export function CPointsProvider({ children }: { children: React.ReactNode }) {
       const current = await loadStore(uid);
       let next = { ...current };
       let changed = false;
+      /** Mỗi lần cộng điểm mới trong vòng lặp — gửi thông báo sau khi lưu (hỗ trợ nhiều đơn hoàn thành cùng lúc). */
+      const earnNotifications: { entry: CPointsHistoryEntry; balanceAfter: number }[] = [];
 
       /** Điểm cộng: `pointsEarnedFromOrderVnd` áp dụng hệ số Vàng 1.2 / Bạch kim 1.4 theo hạng tích lũy hiện tại. */
       for (const job of jobs) {
@@ -152,12 +158,40 @@ export function CPointsProvider({ children }: { children: React.ReactNode }) {
           awardedJobIds: [...next.awardedJobIds, job.id],
           history: [entry, ...next.history].slice(0, 200),
         };
+        earnNotifications.push({ entry, balanceAfter: next.availableBalance });
         changed = true;
       }
 
       if (changed && !cancelled) {
         await saveStore(uid, next);
         setStore(next);
+        /** Thông báo cPoints (server) — mỗi lần cộng thực sự trong vòng lặp. */
+        if (isSupabaseConfigured && earnNotifications.length > 0) {
+          for (const { entry: lastEarn, balanceAfter } of earnNotifications) {
+            if (lastEarn.points <= 0) continue;
+            try {
+              await insertAppNotification({
+                targetUserId: uid,
+                eventType: "cpoints_earn",
+                title: t("notif.customer.cpointsEarnTitle"),
+                body: t("notif.customer.cpointsEarnBody", {
+                  points: formatCPointsDisplay(lastEarn.points),
+                  balance: formatCPointsDisplay(balanceAfter),
+                  code: lastEarn.publicCode?.trim() || "",
+                }),
+                payload: {
+                  event_type: "cpoints_earn",
+                  points: String(lastEarn.points),
+                  balanceAfter: String(balanceAfter),
+                  jobId: lastEarn.jobId ?? "",
+                  publicCode: lastEarn.publicCode ?? "",
+                },
+              });
+            } catch {
+              /* offline / RLS — không chặn tích điểm */
+            }
+          }
+        }
       }
     };
 
@@ -165,7 +199,7 @@ export function CPointsProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [uid, isPartner, jobs, bids]);
+  }, [uid, isPartner, jobs, bids, t]);
 
   const tier = useMemo(() => tierFromLifetimePoints(store.lifetimeEarned), [store.lifetimeEarned]);
 

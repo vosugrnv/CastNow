@@ -1,11 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useCallback, useMemo, useState } from "react";
-import { CommonActions, useNavigation } from "@react-navigation/native";
+import { CommonActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   Alert,
   Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +19,7 @@ import { LocationMapPreview } from "../../components/LocationMapPreview";
 import { useLocale } from "../../contexts/LocaleContext";
 import { useMarketplace, type MarketplaceBid, type MarketplaceJob } from "../../contexts/MarketplaceContext";
 import { formatErrorMessage } from "../../lib/formatErrorMessage";
+import { isSupabaseConfigured } from "../../lib/supabase";
 import { localizeJobAddressDetail, localizeJobAddressLabel, localizeJobServiceTitle } from "../../lib/localizeJobContent";
 import { BookingStackParamList } from "../../navigation/BookingStack";
 import type { CustomerTabsParamList } from "../../navigation/customerTabsTypes";
@@ -29,6 +29,17 @@ import { bookingShadow, bookingTheme } from "../../theme/bookingTheme";
 type Props = NativeStackScreenProps<BookingStackParamList, "CastingSeeking">;
 
 const FALLBACK_CENTER = { lat: 10.7769, lng: 106.7009 };
+
+function isUuid(v: string | undefined): boolean {
+  if (!v) return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+}
+
+function normalizeWorkerProfileId(raw: string | undefined): string {
+  if (!raw) return "";
+  if (raw.startsWith("worker-")) return raw.slice("worker-".length);
+  return raw;
+}
 
 const money = (value: number) =>
   `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(value)} đ`;
@@ -63,6 +74,9 @@ function SheetBidCard({
   confirmingBidId,
   chatLabel,
   confirmLabel,
+  savingsHint,
+  profileLinkLabel,
+  onOpenProfile,
   onChat,
   onConfirm,
 }: {
@@ -73,6 +87,10 @@ function SheetBidCard({
   confirmingBidId: string | null;
   chatLabel: string;
   confirmLabel: string;
+  /** Dòng «Tiết kiệm …» khi báo giá thấp hơn ngân sách tin. */
+  savingsHint?: string | null;
+  profileLinkLabel?: string;
+  onOpenProfile?: () => void;
   onChat: () => void;
   onConfirm: () => void;
 }) {
@@ -82,26 +100,39 @@ function SheetBidCard({
   return (
     <View style={s.bidSheetCard}>
       <View style={s.bidSheetTop}>
-        <View style={s.bidAvatar}>
+        <Pressable
+          onPress={onOpenProfile}
+          disabled={!onOpenProfile}
+          style={({ pressed }) => [s.bidAvatar, onOpenProfile && pressed && { opacity: 0.85 }]}
+        >
           {bid.workerAvatarUrl ? (
             <Image source={{ uri: bid.workerAvatarUrl }} style={s.bidAvatarImg} />
           ) : (
             <Text style={s.bidAvatarTxt}>{getInitials(bid.workerName)}</Text>
           )}
-        </View>
+        </Pressable>
         <View style={s.bidSheetMid}>
           <Text style={s.bidSheetName} numberOfLines={1}>
             {bid.workerName}
           </Text>
-          <Text style={s.bidSheetMeta} numberOfLines={1}>
-            {bid.workerCity}
-          </Text>
+          {onOpenProfile && profileLinkLabel ? (
+            <Pressable onPress={onOpenProfile} hitSlop={6}>
+              <Text style={s.bidProfileLink} numberOfLines={1}>
+                {profileLinkLabel}
+              </Text>
+            </Pressable>
+          ) : (
+            <Text style={s.bidSheetMeta} numberOfLines={1}>
+              {bid.workerCity}
+            </Text>
+          )}
         </View>
         <View style={s.bidSheetPriceCol}>
           <Text style={s.bidSheetPriceLabel}>{quoteLabel}</Text>
           <Text style={s.bidSheetPrice}>{money(bid.quoteAmount)}</Text>
         </View>
       </View>
+      {savingsHint ? <Text style={s.bidSavingsHint}>{savingsHint}</Text> : null}
       {bid.introMessage.trim() ? (
         <Text style={s.bidSheetIntro} numberOfLines={4}>
           {introLabel}: {bid.introMessage.trim()}
@@ -131,12 +162,18 @@ export function CastingSeekingScreen({ navigation, route }: Props) {
   const { t, locale } = useLocale();
   const insets = useSafeAreaInsets();
   const nav = useNavigation();
-  const { jobs, bids, approveWorkerBid } = useMarketplace();
+  const { jobs, bids, approveWorkerBid, refreshMarketplaceRemote } = useMarketplace();
   const { jobId, publicCode: codeFromRoute } = route.params;
   const [confirmingBidId, setConfirmingBidId] = useState<string | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
 
   const job = useMemo(() => jobs.find((j) => j.id === jobId), [jobs, jobId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isSupabaseConfigured) return;
+      void refreshMarketplaceRemote();
+    }, [refreshMarketplaceRemote]),
+  );
 
   const jobBids = useMemo((): MarketplaceBid[] => {
     const list = bids.filter((b) => b.jobId === jobId);
@@ -163,12 +200,35 @@ export function CastingSeekingScreen({ navigation, route }: Props) {
 
   const openChatWithWorker = useCallback(
     (workerId: string) => {
-      setSheetOpen(false);
       const homeNav = navigation.getParent<NativeStackNavigationProp<HomeStackParamList>>();
       const tabNav = homeNav?.getParent<BottomTabNavigationProp<CustomerTabsParamList>>();
       tabNav?.navigate("Home", { screen: "ChatRoom", params: { workerId } });
     },
     [navigation],
+  );
+
+  const openPartnerPublicProfile = useCallback(
+    (bid: MarketplaceBid) => {
+      const wid = normalizeWorkerProfileId(bid.workerId);
+      if (!isUuid(wid)) {
+        Alert.alert(t("common.castnow"), t("activity.openPartnerProfileUnavailable"));
+        return;
+      }
+      const homeNav = navigation.getParent<NativeStackNavigationProp<HomeStackParamList>>();
+      const tabNav = homeNav?.getParent<BottomTabNavigationProp<CustomerTabsParamList>>();
+      tabNav?.navigate("Account", {
+        screen: "PartnerPublicProfile",
+        params: {
+          workerId: wid,
+          workerName: bid.workerName,
+          jobId,
+          bidId: bid.id,
+          bidQuoteVnd: bid.quoteAmount,
+          providerKind: job?.providerType,
+        },
+      });
+    },
+    [navigation, jobId, job?.providerType, t],
   );
 
   const confirmBid = useCallback(
@@ -218,6 +278,7 @@ export function CastingSeekingScreen({ navigation, route }: Props) {
 
   const budgetLabel =
     job.budgetTotal != null && job.budgetTotal > 0 ? t("activity.budget", { amount: money(job.budgetTotal) }) : null;
+  const budgetTotal = job.budgetTotal != null && job.budgetTotal > 0 ? job.budgetTotal : 0;
 
   return (
     <View style={s.root}>
@@ -292,43 +353,20 @@ export function CastingSeekingScreen({ navigation, route }: Props) {
             <LocationMapPreview latitude={mapLat} longitude={mapLng} height={128} />
           </View>
 
-          <Pressable style={s.ctaMain} onPress={() => setSheetOpen(true)}>
-            <Text style={s.ctaMainText}>{t("booking.castingSeeking.manageBidsCta")}</Text>
-            <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
-          </Pressable>
-        </View>
-
-        <Pressable onPress={goToActivity} style={s.linkRow}>
-          <Text style={s.linkText}>{t("booking.castingSeeking.linkActivity")}</Text>
-          <Ionicons name="open-outline" size={16} color={bookingTheme.colors.primary} />
-        </Pressable>
-      </ScrollView>
-
-      <Modal visible={sheetOpen} animationType="slide" transparent onRequestClose={() => setSheetOpen(false)}>
-        <View style={s.modalRoot}>
-          <Pressable style={s.modalBackdrop} onPress={() => setSheetOpen(false)} />
-          <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-            <View style={s.sheetHandle} />
-            <Text style={s.sheetTitle} numberOfLines={2}>
-              {serviceTitle}
-            </Text>
-            <Text style={s.sheetSub}>
-              {jobBids.length > 0
-                ? t("booking.castingSeeking.sheetBidsCount", { count: jobBids.length })
-                : t("booking.castingSeeking.sheetBidsEmpty")}
-            </Text>
-            <ScrollView
-              style={s.sheetScroll}
-              contentContainerStyle={s.sheetScrollContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {jobBids.length === 0 ? (
-                <View style={s.sheetEmpty}>
-                  <Ionicons name="hourglass-outline" size={40} color={bookingTheme.colors.textSecondary} />
-                </View>
-              ) : (
-                jobBids.map((bid) => (
+          <View style={s.bidsBlock}>
+            <Text style={s.bidsBlockTitle}>{t("booking.castingSeeking.bidsSection")}</Text>
+            {jobBids.length === 0 ? (
+              <View style={s.bidsEmptyInline}>
+                <Ionicons name="hourglass-outline" size={36} color={bookingTheme.colors.textSecondary} />
+                <Text style={s.bidsEmptyText}>{t("booking.castingSeeking.noBidsYet")}</Text>
+              </View>
+            ) : (
+              jobBids.map((bid) => {
+                const savingsHint =
+                  budgetTotal > 0 && bid.quoteAmount < budgetTotal
+                    ? t("activity.savings", { amount: money(budgetTotal - bid.quoteAmount) })
+                    : null;
+                return (
                   <SheetBidCard
                     key={bid.id}
                     bid={bid}
@@ -338,15 +376,23 @@ export function CastingSeekingScreen({ navigation, route }: Props) {
                     confirmingBidId={confirmingBidId}
                     chatLabel={t("activity.bidMessage")}
                     confirmLabel={t("activity.approveBid")}
+                    savingsHint={savingsHint}
+                    profileLinkLabel={t("activity.viewPartnerProfile")}
+                    onOpenProfile={() => openPartnerPublicProfile(bid)}
                     onChat={() => openChatWithWorker(bid.workerId)}
                     onConfirm={() => void confirmBid(bid.id)}
                   />
-                ))
-              )}
-            </ScrollView>
+                );
+              })
+            )}
           </View>
         </View>
-      </Modal>
+
+        <Pressable onPress={goToActivity} style={s.linkRow}>
+          <Text style={s.linkText}>{t("booking.castingSeeking.linkActivity")}</Text>
+          <Ionicons name="open-outline" size={16} color={bookingTheme.colors.primary} />
+        </Pressable>
+      </ScrollView>
     </View>
   );
 }
@@ -421,17 +467,25 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: bookingTheme.colors.border,
   },
-  ctaMain: {
-    marginTop: 16,
-    flexDirection: "row",
+  bidsBlock: { marginTop: 16, gap: 12 },
+  bidsBlockTitle: { fontSize: 15, fontWeight: "800", color: bookingTheme.colors.text, letterSpacing: -0.2 },
+  bidsEmptyInline: {
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: bookingTheme.colors.primary,
-    paddingVertical: 14,
-    borderRadius: bookingTheme.radius.pill,
+    paddingVertical: 20,
+    paddingHorizontal: 8,
+    borderRadius: bookingTheme.radius.md,
+    backgroundColor: bookingTheme.colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: bookingTheme.colors.border,
+    gap: 10,
   },
-  ctaMainText: { color: "#FFFFFF", fontWeight: "800", fontSize: 16 },
+  bidsEmptyText: {
+    fontSize: 13,
+    color: bookingTheme.colors.textSecondary,
+    textAlign: "center",
+    lineHeight: 19,
+    fontWeight: "600",
+  },
   linkRow: {
     marginTop: 18,
     flexDirection: "row",
@@ -441,37 +495,12 @@ const s = StyleSheet.create({
     paddingVertical: 8,
   },
   linkText: { fontSize: 14, fontWeight: "700", color: bookingTheme.colors.primary },
-  modalRoot: { flex: 1, justifyContent: "flex-end" },
-  modalBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(15,23,42,0.45)" },
-  sheet: {
-    backgroundColor: bookingTheme.colors.surface,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    maxHeight: "88%",
-    borderTopWidth: 1,
-    borderColor: bookingTheme.colors.border,
-  },
-  sheetHandle: {
-    alignSelf: "center",
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#CBD5E1",
-    marginBottom: 12,
-  },
-  sheetTitle: { fontSize: 17, fontWeight: "800", color: bookingTheme.colors.text },
-  sheetSub: { marginTop: 6, fontSize: 13, color: bookingTheme.colors.textSecondary, marginBottom: 12 },
-  sheetScroll: { maxHeight: 420 },
-  sheetScrollContent: { paddingBottom: 12, gap: 12 },
-  sheetEmpty: { alignItems: "center", paddingVertical: 32 },
   bidSheetCard: {
     backgroundColor: bookingTheme.colors.surfaceSoft,
     borderRadius: bookingTheme.radius.md,
     padding: 14,
-    borderWidth: 1,
-    borderColor: bookingTheme.colors.border,
+    borderWidth: 1.5,
+    borderColor: bookingTheme.colors.primarySoft,
   },
   bidSheetTop: { flexDirection: "row", alignItems: "center", gap: 12 },
   bidAvatar: {
@@ -487,10 +516,12 @@ const s = StyleSheet.create({
   bidAvatarTxt: { fontSize: 16, fontWeight: "800", color: bookingTheme.colors.primary },
   bidSheetMid: { flex: 1, minWidth: 0 },
   bidSheetName: { fontSize: 16, fontWeight: "800", color: bookingTheme.colors.text },
+  bidProfileLink: { marginTop: 4, fontSize: 12, fontWeight: "700", color: bookingTheme.colors.primary },
   bidSheetMeta: { marginTop: 2, fontSize: 12, color: bookingTheme.colors.textSecondary, fontWeight: "600" },
   bidSheetPriceCol: { alignItems: "flex-end" },
   bidSheetPriceLabel: { fontSize: 11, fontWeight: "700", color: bookingTheme.colors.textSecondary },
   bidSheetPrice: { marginTop: 2, fontSize: 16, fontWeight: "900", color: bookingTheme.colors.primary },
+  bidSavingsHint: { marginTop: 8, fontSize: 13, fontWeight: "700", color: "#059669" },
   bidSheetIntro: { marginTop: 10, fontSize: 13, color: bookingTheme.colors.text, lineHeight: 19 },
   bidActionsRow: { marginTop: 12, flexDirection: "row", gap: 10 },
   bidMsgOutline: {
@@ -513,7 +544,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
     minHeight: 44,
     borderRadius: 12,
-    backgroundColor: bookingTheme.colors.success,
+    backgroundColor: bookingTheme.colors.primary,
   },
   bidConfirmSolidDisabled: { opacity: 0.55 },
   bidConfirmSolidText: { color: "#FFFFFF", fontWeight: "800", fontSize: 13 },

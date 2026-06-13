@@ -18,7 +18,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
 done < .env
 
-PROJECT_REF="${SUPABASE_PROJECT_REF:-haqjormtknleryjztksd}"
+PROJECT_REF="${SUPABASE_PROJECT_REF:-lknqendwggzqcoiyygdb}"
 BASE="${EXPO_PUBLIC_SUPABASE_URL:-https://${PROJECT_REF}.supabase.co}"
 BASE="${BASE%/}"
 SRK="${SUPABASE_SERVICE_ROLE_KEY:-}"

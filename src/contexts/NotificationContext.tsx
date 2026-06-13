@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { emulatorPerformanceModeActive } from '@/lib/runtimeTargets';
+import { normalizeExpoPushToken } from '@/lib/expoPushToken';
 import { suppressWorkerAccountNavToOrders } from '@/lib/workerAccountDeepLinkGuard';
 import { vnCitiesEquivalent } from '@/lib/vnCityMatch';
 import { rootNavigationRef } from '@/navigation/rootNavigationRef';
@@ -11,7 +12,7 @@ import React, {
     useRef,
     useState,
 } from 'react';
-import { InteractionManager, Platform } from 'react-native';
+import { AppState, InteractionManager, Platform, type AppStateStatus } from 'react-native';
 import { useAppMode } from './AppModeContext';
 import { useCustomerNotificationFeed } from './CustomerNotificationFeedContext';
 import { useMarketplace } from './MarketplaceContext';
@@ -32,7 +33,7 @@ if (Platform.OS !== 'web') {
 
 function isNewCastingPushData(data: Record<string, unknown> | undefined): boolean {
   if (!data) return false;
-  if (data.event_type === "new_job") return true;
+  if (data.event_type === "new_job" || data.event_type === "new_bid") return true;
   if (typeof data.jobId === "string" && data.jobId.trim().length > 0) return true;
   return false;
 }
@@ -127,15 +128,18 @@ async function registerForPushNotificationsAsync(): Promise<string | null> {
   }
 
   const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
-  return tokenData.data; // e.g. "ExponentPushToken[xxx]"
+  const normalized = normalizeExpoPushToken(tokenData.data ?? "");
+  return normalized || null; // e.g. "ExponentPushToken[xxx]"
 }
 
 // ─── Helper: save token to Supabase profiles ─────────────────────────
 async function savePushTokenToProfile(uid: string, token: string) {
   /** Custom phone auth dùng anon — RLS không cho UPDATE trực tiếp `profiles`; dùng RPC security definer. */
+  const clean = normalizeExpoPushToken(token);
+  if (!clean) return;
   const { error } = await supabase.rpc('app_set_push_token', {
     p_user_id: uid,
-    p_token: token,
+    p_token: clean,
   });
   if (error) {
     console.warn('[Notifications] Failed to save push token:', error.message);
@@ -160,6 +164,7 @@ export async function sendPushNotification(
   body: string,
   data?: Record<string, unknown>,
 ) {
+  const displayBody = body.trim().length > 0 ? body : title || 'CastNow';
   await fetch('https://exp.host/--/api/v2/push/send', {
     method: 'POST',
     headers: {
@@ -171,8 +176,10 @@ export async function sendPushNotification(
       to: expoPushToken,
       sound: 'default',
       title,
-      body,
+      body: displayBody,
       channelId: 'default',
+      priority: 'high',
+      ttl: 604800,
       data: expoPushDataStrings(data),
     }),
   });
@@ -192,8 +199,9 @@ export async function sendPushToUser(
     .eq('id', userId)
     .maybeSingle();
 
-  if (profile?.push_token) {
-    await sendPushNotification(profile.push_token, title, body, data);
+  const tok = normalizeExpoPushToken(profile?.push_token ?? "");
+  if (tok) {
+    await sendPushNotification(tok, title, body, data);
   }
 }
 
@@ -214,16 +222,19 @@ export async function sendPushToUsers(
   if (!profiles || profiles.length === 0) return;
 
   const tokens = profiles
-    .map((p) => p.push_token)
-    .filter((t): t is string => !!t);
+    .map((p) => normalizeExpoPushToken(p.push_token ?? ""))
+    .filter((t) => t.length > 0);
 
+  const displayBody = body.trim().length > 0 ? body : title || 'CastNow';
   // Expo accepts batch push (up to 100 per request)
   const messages = tokens.map((token) => ({
     to: token,
     sound: 'default' as const,
     title,
-    body,
+    body: displayBody,
     channelId: 'default' as const,
+    priority: 'high' as const,
+    ttl: 604800,
     data: expoPushDataStrings(data),
   }));
 
@@ -325,12 +336,23 @@ export function NotificationProvider({
       await refreshUnreadCount();
       void refreshCustomerFeedRef.current();
 
+      const jobId = typeof data.jobId === "string" ? data.jobId.trim() : "";
+
+      /** Khách: chào giá mới — luôn mở chế độ khách + tab Hoạt động. */
+      if (data.event_type === "new_bid" && jobId) {
+        await setMode("customer");
+        InteractionManager.runAfterInteractions(() => {
+          runWhenNavigationReady(() => {
+            if (!rootNavigationRef.isReady()) return;
+            rootNavigationRef.navigate("Activity", { openJobId: jobId });
+          });
+        });
+        return;
+      }
+
       if (!isWorkerEnabled || !isNewCastingPushData(data)) return;
 
       suppressWorkerAccountNavToOrders(3500);
-      await setMode("worker");
-
-      const jobId = typeof data.jobId === "string" ? data.jobId.trim() : "";
 
       InteractionManager.runAfterInteractions(() => {
         runWhenNavigationReady(() => {
@@ -364,6 +386,32 @@ export function NotificationProvider({
         savePushTokenToProfile(user.authUid!, token);
       }
     });
+  }, [user?.authUid]);
+
+  /** Khi quay lại app (vd. user vừa bật quyền thông báo trong Cài đặt): đăng ký lại token và ghi DB. */
+  useEffect(() => {
+    if (!user?.authUid || Platform.OS === 'web') return;
+    if (Device && !Device.isDevice) return;
+
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    const uid = user.authUid;
+    const onChange = (state: AppStateStatus) => {
+      if (state !== 'active') return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        void registerForPushNotificationsAsync().then((token) => {
+          if (token) {
+            setExpoPushToken(token);
+            void savePushTokenToProfile(uid, token);
+          }
+        });
+      }, 500);
+    };
+    const sub = AppState.addEventListener('change', onChange);
+    return () => {
+      sub.remove();
+      if (debounce) clearTimeout(debounce);
+    };
   }, [user?.authUid]);
 
   // Listen for incoming notifications (foreground, native only)

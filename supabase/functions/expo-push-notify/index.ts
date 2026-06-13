@@ -20,11 +20,33 @@ type AppNotificationRow = {
   payload?: Record<string, unknown> | null;
 };
 
+/** Đồng bộ logic với `src/lib/expoPushToken.ts` — token sai dạng `[[...]]` khiến máy không nhận push. */
+function normalizeExpoPushToken(raw: string): string {
+  let t = raw.trim();
+  while (t.startsWith("ExponentPushToken[[") && t.endsWith("]]")) {
+    t = `ExponentPushToken[${t.slice("ExponentPushToken[[".length, -2)}]`;
+  }
+  return t;
+}
+
 function extractRecord(body: unknown): AppNotificationRow | null {
   if (!body || typeof body !== "object") return null;
   const o = body as Record<string, unknown>;
   if (o.record && typeof o.record === "object") return o.record as AppNotificationRow;
   return o as AppNotificationRow;
+}
+
+/** Expo trả HTTP 200 nhưng `data.status === "error"` (FCM/APNs/DeviceNotRegistered, …). */
+function expoPushTicketError(expoJson: Record<string, unknown>): unknown | null {
+  const d = expoJson["data"];
+  if (d === undefined || d === null) return null;
+  const list = Array.isArray(d) ? d : [d];
+  for (const item of list) {
+    if (item && typeof item === "object" && (item as Record<string, unknown>)["status"] === "error") {
+      return item;
+    }
+  }
+  return null;
 }
 
 Deno.serve(async (req) => {
@@ -92,7 +114,8 @@ Deno.serve(async (req) => {
     });
   }
 
-  const token = typeof profile?.push_token === "string" ? profile.push_token.trim() : "";
+  const token =
+    typeof profile?.push_token === "string" ? normalizeExpoPushToken(profile.push_token) : "";
   if (!token) {
     return new Response(JSON.stringify({ ok: true, skipped: "no_push_token" }), {
       headers: { ...cors, "Content-Type": "application/json" },
@@ -115,12 +138,18 @@ Deno.serve(async (req) => {
   }
   if (typeof record?.id === "string") dataStrings.notification_id = record.id;
 
+  const displayBody = textBody.trim().length > 0 ? textBody : title || "CastNow";
+
   const expoBody = {
     to: token,
     sound: "default" as const,
     title,
-    body: textBody,
+    body: displayBody,
     channelId: "default",
+    /** Android: normal priority có thể bị trì hoãn khi máy ngủ/Doze — high giúp giao tới FCM nhanh hơn. */
+    priority: "high" as const,
+    /** Tránh TTL = 0 làm FCM không gửi được khi máy trong Doze (theo tài liệu Expo). */
+    ttl: 604800,
     data: dataStrings,
   };
 
@@ -138,6 +167,19 @@ Deno.serve(async (req) => {
   if (!expoRes.ok) {
     return new Response(
       JSON.stringify({ ok: false, error: "expo_push_http", status: expoRes.status, detail: expoJson }),
+      { status: 502, headers: { ...cors, "Content-Type": "application/json" } },
+    );
+  }
+
+  const ticketErr = expoPushTicketError(expoJson);
+  if (ticketErr) {
+    return new Response(
+      JSON.stringify({
+        ok: false,
+        error: "expo_push_ticket",
+        detail: ticketErr,
+        hint: "Xem message/details (FCM credentials trên expo.dev, token hết hạn sau cài lại app, v.v.)",
+      }),
       { status: 502, headers: { ...cors, "Content-Type": "application/json" } },
     );
   }

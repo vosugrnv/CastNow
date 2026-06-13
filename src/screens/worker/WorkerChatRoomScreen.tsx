@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { startTransition, useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -8,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
@@ -29,6 +28,7 @@ import {
   workerRadius,
   workerShadowSoft,
 } from "../../theme/workerTheme";
+import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../../components/ImeSafeTextInput";
 
 const formatTime = (value: string) => {
   const d = new Date(value);
@@ -103,7 +103,9 @@ export function WorkerChatRoomContent({ pairKey, onBack }: WorkerChatRoomContent
     [jobs, bids, pk, workerId],
   );
 
-  const [draft, setDraft] = useState("");
+  const draftRef = useRef<ImeSafeTextInputHandle>(null);
+  const draftLiveRef = useRef("");
+  const [draftUiGen, bumpDraftUi] = useReducer((x: number) => x + 1, 0);
   const messagesScrollRef = useRef<ScrollView | null>(null);
 
   useEffect(() => {
@@ -114,7 +116,7 @@ export function WorkerChatRoomContent({ pairKey, onBack }: WorkerChatRoomContent
   }, [activeMessages.length, pk]);
 
   const send = async () => {
-    const text = draft.trim();
+    const text = draftLiveRef.current.trim();
     if (!text || !workerId || !canonicalJobId) return;
     await sendMessage({
       jobId: canonicalJobId,
@@ -123,8 +125,15 @@ export function WorkerChatRoomContent({ pairKey, onBack }: WorkerChatRoomContent
       senderName: workerName,
       text,
     });
-    setDraft("");
+    draftLiveRef.current = "";
+    draftRef.current?.setNativeValue("");
+    startTransition(() => bumpDraftUi());
   };
+
+  const canSendWorker = useMemo(
+    () => draftLiveRef.current.trim().length > 0 && !!canonicalJobId,
+    [draftUiGen, canonicalJobId],
+  );
 
   const tabBarReserve = Math.max(insets.bottom, 8) + 88;
 
@@ -199,9 +208,14 @@ export function WorkerChatRoomContent({ pairKey, onBack }: WorkerChatRoomContent
             <Pressable style={styles.composerAdd} hitSlop={8}>
               <Ionicons name="add" size={20} color={C.primary} />
             </Pressable>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
+            <ImeSafeTextInput
+              ref={draftRef}
+              remountToken={pk}
+              initialValue=""
+              onTyping={(text) => {
+                draftLiveRef.current = text;
+                startTransition(() => bumpDraftUi());
+              }}
               placeholder={t("worker.chat.placeholder")}
               placeholderTextColor={C.textSubtle}
               style={styles.composerInput}
@@ -209,9 +223,9 @@ export function WorkerChatRoomContent({ pairKey, onBack }: WorkerChatRoomContent
               maxLength={2000}
             />
             <Pressable
-              style={[styles.composerSend, !draft.trim() && styles.composerSendDisabled]}
+              style={[styles.composerSend, !canSendWorker && styles.composerSendDisabled]}
               onPress={() => void send()}
-              disabled={!draft.trim() || !canonicalJobId}
+              disabled={!canSendWorker}
               hitSlop={8}
             >
               <Ionicons name="send" size={18} color="#FFFFFF" />

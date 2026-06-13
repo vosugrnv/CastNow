@@ -28,6 +28,7 @@ import { marketplaceJobDisplayTitle } from "../lib/bookingTitles";
 import type { JobPostDraft } from "../types/jobPostDraft";
 import { useUser } from "./UserContext";
 import { jobPosts } from "../data/bookingMock";
+import { deriveMarketplaceJobCity } from "../lib/vnCityMatch";
 
 const STORAGE_KEY = "castnow_marketplace_state_v1";
 
@@ -173,11 +174,6 @@ type MarketplaceContextValue = {
 
 const MarketplaceContext = createContext<MarketplaceContextValue | undefined>(undefined);
 
-function parseCity(addressDetail: string): string {
-  const chunks = addressDetail.split(",").map((c) => c.trim()).filter(Boolean);
-  return chunks[chunks.length - 1] || "TP.HCM";
-}
-
 function isUuid(v: string | undefined): boolean {
   if (!v) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
@@ -197,7 +193,7 @@ function seedState(): MarketplaceState {
     addressLabelEn: item.addressLabelEn,
     addressDetail: item.addressDetail,
     addressDetailEn: item.addressDetailEn,
-    city: parseCity(item.addressDetail),
+    city: deriveMarketplaceJobCity(item.addressDetail, item.addressLabel),
     schedule: item.schedule,
     note: "",
     status: item.status === "accepted" ? "assigned" : item.status === "completed" ? "completed" : "open",
@@ -456,7 +452,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         customerPhone: input.customerPhone,
         addressLabel: input.addressLabel,
         addressDetail: input.addressDetail,
-        city: parseCity(input.addressDetail),
+        city: deriveMarketplaceJobCity(input.addressDetail, input.addressLabel),
         schedule: input.schedule,
         note: input.note,
         status: "open",
@@ -482,7 +478,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           customerPhone: input.customerPhone,
           addressLabel: input.addressLabel,
           addressDetail: input.addressDetail,
-          city: parseCity(input.addressDetail),
+          city: deriveMarketplaceJobCity(input.addressDetail, input.addressLabel),
           lat: input.lat,
           lng: input.lng,
           schedule: input.schedule,
@@ -566,7 +562,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     async (draft: JobPostDraft) => {
       const now = new Date().toISOString();
       const tempId = `job-${Date.now()}`;
-      const city = parseCity(draft.addressDetail);
+      const city = deriveMarketplaceJobCity(draft.addressDetail, draft.addressLabel);
       const localCode = generateLocalJobPublicCode();
       const serviceTitleVi =
         draft.serviceTitle ||
@@ -666,7 +662,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const updateCastingJobOpenFromDraft = useCallback(
     async (jobId: string, draft: JobPostDraft) => {
-      const city = parseCity(draft.addressDetail);
+      const city = deriveMarketplaceJobCity(draft.addressDetail, draft.addressLabel);
       const serviceTitleVi =
         draft.serviceTitle || marketplaceJobDisplayTitle(draft.providerKind, draft.serviceCategory, "vi");
       const serviceTitleEn =
@@ -795,15 +791,59 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     [canSyncRemote, commit, pullRemoteSnapshot, user?.authUid],
   );
 
+  const sendMessage = useCallback(
+    async (input: SendMessageInput) => {
+      const text = input.text.trim();
+      if (!text) return;
+      const tempId = `msg-${Date.now()}`;
+      const message: MarketplaceMessage = {
+        id: tempId,
+        jobId: input.jobId,
+        workerId: input.workerId,
+        senderRole: input.senderRole,
+        senderName: input.senderName,
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      commit((prev) => ({ ...prev, messages: [...prev.messages, message] }));
+
+      if (!canSyncRemote) return;
+      try {
+        const remoteMsg = await createMarketplaceMessage({
+          jobId: input.jobId,
+          workerId: input.workerId,
+          senderRole: input.senderRole,
+          senderName: input.senderName,
+          text,
+        });
+        commit((prev) => ({
+          ...prev,
+          messages: prev.messages.map((msg) =>
+            msg.id === tempId ? { ...msg, id: remoteMsg.id, createdAt: remoteMsg.createdAt } : msg,
+          ),
+        }));
+      } catch {
+        // keep optimistic data
+      }
+    },
+    [canSyncRemote, commit],
+  );
+
   const submitBid = useCallback(
     async (input: SubmitBidInput) => {
       const now = new Date().toISOString();
       const tempId = `bid-${Date.now()}`;
       let optimisticBidId = tempId;
+      let previousIntroTrimmed = "";
+      let hadExistingBid = false;
       commit((prev) => {
         const oldBidIndex = prev.bids.findIndex(
           (b) => b.jobId === input.jobId && b.workerId === input.workerId,
         );
+        hadExistingBid = oldBidIndex >= 0;
+        previousIntroTrimmed = hadExistingBid
+          ? (prev.bids[oldBidIndex].introMessage ?? "").trim()
+          : "";
         const nextBid: MarketplaceBid = {
           id: oldBidIndex >= 0 ? prev.bids[oldBidIndex].id : tempId,
           jobId: input.jobId,
@@ -854,50 +894,26 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
               : bid,
           ),
         }));
+
+        const introTrimmed = input.introMessage.trim();
+        if (
+          introTrimmed.length > 0 &&
+          (!hadExistingBid || introTrimmed !== previousIntroTrimmed)
+        ) {
+          await sendMessage({
+            jobId: input.jobId,
+            workerId: input.workerId,
+            senderRole: "worker",
+            senderName: input.workerName,
+            text: introTrimmed,
+          });
+        }
       } catch (e) {
         await pullRemoteSnapshot();
         throw e;
       }
     },
-    [canSyncRemote, commit, pullRemoteSnapshot, user?.authUid, user?.avatarUri],
-  );
-
-  const sendMessage = useCallback(
-    async (input: SendMessageInput) => {
-      const text = input.text.trim();
-      if (!text) return;
-      const tempId = `msg-${Date.now()}`;
-      const message: MarketplaceMessage = {
-        id: tempId,
-        jobId: input.jobId,
-        workerId: input.workerId,
-        senderRole: input.senderRole,
-        senderName: input.senderName,
-        text,
-        createdAt: new Date().toISOString(),
-      };
-      commit((prev) => ({ ...prev, messages: [...prev.messages, message] }));
-
-      if (!canSyncRemote) return;
-      try {
-        const remoteMsg = await createMarketplaceMessage({
-          jobId: input.jobId,
-          workerId: input.workerId,
-          senderRole: input.senderRole,
-          senderName: input.senderName,
-          text,
-        });
-        commit((prev) => ({
-          ...prev,
-          messages: prev.messages.map((msg) =>
-            msg.id === tempId ? { ...msg, id: remoteMsg.id, createdAt: remoteMsg.createdAt } : msg,
-          ),
-        }));
-      } catch {
-        // keep optimistic data
-      }
-    },
-    [canSyncRemote, commit],
+    [canSyncRemote, commit, pullRemoteSnapshot, sendMessage, user?.authUid, user?.avatarUri],
   );
 
   const completeJobAsCustomer = useCallback(

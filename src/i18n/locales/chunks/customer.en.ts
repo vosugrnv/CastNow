@@ -128,7 +128,7 @@ export const customerEn = {
       emptyList:
         "No matching castings nearby. Try changing your work city in profile, or open the Orders tab in casting order management.",
       switchModeHint:
-        "You are in customer view. Turn on partner mode (toggle on Home), then open Activity again to bid on castings.",
+        "You're an approved CastNow partner: open the Casting tab (bottom bar) to browse jobs and place bids — no need to switch modes from Home.",
       emptyNoCastings: "You have not posted any castings yet. Go to Home to post and receive bids from partners.",
       closedToOthers: "This job was awarded to another partner — bidding is closed.",
       alertLogin: "Sign in to submit a bid.",
@@ -155,6 +155,9 @@ export const customerEn = {
     noAddressTitle: "No address yet",
     noAddressBody: "Add a new address or tap «Use current location» below.",
     useCurrentLocation: "Use current location",
+    locationSimulatorTitle: "Running on a simulator",
+    locationSimulatorBody:
+      "Simulators often return a fake location (for example San Francisco), not where you really are. On iOS Simulator: Features → Location → Custom… to enter coordinates in Vietnam, or test on a real phone.",
     mapPreviewTitle: "Location on map",
     mapOpenExternal: "Open in Maps",
     mapLoading: "Loading map…",
@@ -199,6 +202,9 @@ export const customerEn = {
       addressSearchHint: "Type at least 3 characters — pick a suggestion (Mapbox, Vietnam bias).",
       addressSearchNoTokenHint:
         "Add EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN to .env for address suggestions while typing.",
+      geocodeFailTitle: "Could not place that address on the map",
+      geocodeFailBody:
+        "Pick a row from the suggestions list or type a fuller street address (number, street, ward).",
       saveEdited: "Save",
       deleteThisAddress: "Delete this address",
       editA11y: "Edit address",
@@ -373,6 +379,12 @@ export const customerEn = {
       walletBalanceTitleCredit: "CastNow wallet: money in",
       walletBalanceTitleDebit: "CastNow wallet: money out",
       walletBalanceBody: "{{sign}}{{amount}} · Balance {{balance}}",
+      cpointsEarnTitle: "You earned cPoints",
+      cpointsEarnBody:
+        "+{{points}} cPoints (job {{code}}). Your cPoints balance is now {{balance}}.",
+      cpointsRedeemTitle: "cPoints redeemed",
+      cpointsRedeemBody:
+        "−{{points}} cPoints. Your cPoints balance is now {{balance}}.",
     },
   },
   assistant: {
@@ -584,9 +596,6 @@ export const customerEn = {
     blockedTitle: "Blocked partners",
     memberInfoTitle: "Member info",
     personalProfileTitle: "Personal profile",
-    workerAppTitle: "Casting order management",
-    workerAppSub: "Open bidding, chat, and wallet for partners (models / photographers).",
-    openWorkerApp: "Open order management",
     photoPermTitle: "Photo access needed",
     photoPermMsg: "Allow photo access in device Settings.",
     vipMember: "VIP member",

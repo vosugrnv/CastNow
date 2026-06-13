@@ -8,12 +8,11 @@ import WorkerCastingTabStack from "../navigation/WorkerCastingTabStack";
 import ActivityScreen from "./ActivityScreen";
 
 /**
- * Tab «Activity»: khách → Hoạt động (tin đã đăng); đối tác → quản lý đơn casting.
+ * Tab «Activity»: khách → Hoạt động (tin đã đăng); đối tác CastNow đã duyệt → quản lý chào giá (không cần bật chế độ đối tác trên Trang chủ).
  */
 export default function ActivityTabScreen() {
   const route = useRoute<RouteProp<CustomerTabsParamList, "Activity">>();
-  const { mode, isWorkerEnabled } = useAppMode();
-  const isWorker = isWorkerEnabled && mode === "worker";
+  const { isWorkerEnabled } = useAppMode();
 
   const workerOrdersParams = useMemo((): { focusJobId?: string } | undefined => {
     const jid = route.params?.openJobId?.trim();
@@ -25,7 +24,7 @@ export default function ActivityTabScreen() {
     return jid ? `focus-${jid}` : "default";
   }, [route.params?.openJobId]);
 
-  if (isWorker) {
+  if (isWorkerEnabled) {
     return (
       <WorkerCastingTabStack workerOrdersParams={workerOrdersParams} stackKey={stackKey} />
     );

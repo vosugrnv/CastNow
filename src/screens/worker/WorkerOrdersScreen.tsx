@@ -17,7 +17,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 
 import type { WorkerStackNavigationProp, WorkerStackRouteProp } from "../../navigation/workerStackTypes";
 
@@ -41,6 +41,10 @@ import { useWorkerAnyCustomerUnread } from "../../contexts/WorkerChatReadContext
 import { useWorkerCastingPrefs } from "../../hooks/useWorkerCastingPrefs";
 import { useWorkerCastingOnline } from "../../hooks/useWorkerCastingOnline";
 import { filterOpenCastingJobsForWorker } from "../../lib/workerPartnerPrefs";
+import {
+  partnerNotificationRoleLabel,
+  workerIncomingJobHeadline,
+} from "../../lib/castingPartnerLabel";
 import { vnMetroCenterFromCityLabel } from "../../lib/vnCityMatch";
 import { openLocationInExternalMaps } from "../../lib/openExternalMap";
 import { useUser } from "../../contexts/UserContext";
@@ -92,6 +96,8 @@ export default function WorkerOrdersScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<WorkerStackNavigationProp<"WorkerOrders">>();
   const route = useRoute<WorkerStackRouteProp<"WorkerOrders">>();
+  /** Tránh `Modal` tin mới (native layer) vẫn hiện khi đã chuyển sang tab khác (vd. Tài khoản). */
+  const isOrdersScreenFocused = useIsFocused();
   const { t, locale } = useLocale();
   const { setMode } = useAppMode();
   const { user } = useUser();
@@ -292,7 +298,7 @@ export default function WorkerOrdersScreen() {
     setActiveTab("new");
   }, []);
 
-  const openIncomingPostBidChat = useCallback(() => {
+  const openIncomingJobChat = useCallback(() => {
     const job = incomingModalJob;
     if (!job?.id) return;
     setIncomingModalJob(null);
@@ -509,50 +515,74 @@ export default function WorkerOrdersScreen() {
           : "";
     return (
       <View style={styles.incomingSummary}>
-        <View style={styles.incomingRow}>
-          <Ionicons name="person-outline" size={14} color={C.textMuted} />
-          <Text style={styles.incomingRowText}>{job.customerName}</Text>
+        <View style={styles.incomingSummaryRow}>
+          <View style={styles.incomingIconCircle}>
+            <Ionicons name="person-outline" size={16} color={C.primaryDeep} />
+          </View>
+          <View style={styles.incomingSummaryTextCol}>
+            <Text style={styles.incomingRowMeta}>{t("worker.orders.incomingSummaryPoster")}</Text>
+            <Text style={styles.incomingRowEmphasis}>{job.customerName}</Text>
+          </View>
         </View>
         {primaryAddr.length > 0 ? (
-          <View style={[styles.incomingRow, addrDetailRaw.length > 0 ? styles.incomingRowPad : undefined]}>
-            <Ionicons
-              name={addrDetailRaw.length > 0 ? "navigate-outline" : "location-outline"}
-              size={14}
-              color={addrDetailRaw.length > 0 ? C.textSubtle : C.textMuted}
-            />
-            <Text
-              style={[
-                styles.incomingRowText,
-                addrDetailRaw.length > 0 ? styles.incomingRowMuted : undefined,
-              ]}
-              numberOfLines={4}
-            >
-              {primaryAddr}
-            </Text>
+          <View style={styles.incomingSummaryRow}>
+            <View style={styles.incomingIconCircle}>
+              <Ionicons
+                name={addrDetailRaw.length > 0 ? "navigate-outline" : "location-outline"}
+                size={16}
+                color={C.primaryDeep}
+              />
+            </View>
+            <View style={styles.incomingSummaryTextCol}>
+              <Text style={styles.incomingRowMeta}>{t("worker.orders.incomingSummaryLocation")}</Text>
+              <Text
+                style={addrDetailRaw.length > 0 ? styles.incomingRowAddress : styles.incomingRowEmphasis}
+                numberOfLines={4}
+              >
+                {primaryAddr}
+              </Text>
+            </View>
           </View>
         ) : null}
-        <View style={styles.incomingRow}>
-          <Ionicons name="time-outline" size={14} color={C.textMuted} />
-          <Text style={styles.incomingRowText}>{job.schedule}</Text>
+        <View style={styles.incomingSummaryRow}>
+          <View style={styles.incomingIconCircle}>
+            <Ionicons name="time-outline" size={16} color={C.primaryDeep} />
+          </View>
+          <View style={styles.incomingSummaryTextCol}>
+            <Text style={styles.incomingRowMeta}>{t("worker.orders.incomingSummarySchedule")}</Text>
+            <Text style={styles.incomingRowEmphasis}>{job.schedule}</Text>
+          </View>
         </View>
         {job.budgetTotal != null && job.budgetTotal > 0 ? (
-          <View style={styles.incomingRow}>
-            <Ionicons name="wallet-outline" size={14} color={C.textMuted} />
-            <Text style={styles.incomingRowText}>
-              {t("worker.orders.cardBudget", { amount: formatVnd(job.budgetTotal) })}
-            </Text>
+          <View style={styles.incomingSummaryRow}>
+            <View style={styles.incomingIconCircle}>
+              <Ionicons name="wallet-outline" size={16} color={C.primaryDeep} />
+            </View>
+            <View style={styles.incomingSummaryTextCol}>
+              <Text style={styles.incomingRowMeta}>{t("worker.orders.incomingSummaryBudget")}</Text>
+              <Text style={styles.incomingRowEmphasis}>
+                {t("worker.orders.cardBudget", { amount: formatVnd(job.budgetTotal) })}
+              </Text>
+            </View>
           </View>
         ) : null}
         {lookingForLabel ? (
-          <View style={styles.incomingRow}>
-            <Ionicons name="people-outline" size={14} color={C.textMuted} />
-            <Text style={styles.incomingRowText}>{lookingForLabel}</Text>
+          <View style={styles.incomingSummaryRow}>
+            <View style={styles.incomingIconCircle}>
+              <Ionicons name="people-outline" size={16} color={C.primaryDeep} />
+            </View>
+            <View style={styles.incomingSummaryTextCol}>
+              <Text style={styles.incomingRowMeta}>{t("worker.orders.incomingSummaryRole")}</Text>
+              <Text style={styles.incomingRowEmphasis}>{lookingForLabel}</Text>
+            </View>
           </View>
         ) : null}
         {jobNote ? (
-          <View style={[styles.incomingRow, styles.incomingRowTop]}>
-            <Ionicons name="document-text-outline" size={14} color={C.textMuted} />
-            <View style={{ flex: 1 }}>
+          <View style={[styles.incomingSummaryRow, styles.incomingRowTop]}>
+            <View style={styles.incomingIconCircle}>
+              <Ionicons name="document-text-outline" size={16} color={C.primaryDeep} />
+            </View>
+            <View style={styles.incomingSummaryTextCol}>
               <Text style={styles.incomingNoteHead}>{t("worker.orders.cardNoteHeading")}</Text>
               <Text style={styles.incomingNoteBody} numberOfLines={4}>
                 {jobNote}
@@ -560,6 +590,100 @@ export default function WorkerOrdersScreen() {
             </View>
           </View>
         ) : null}
+      </View>
+    );
+  };
+
+  const incomingPreviewCard = (job: MarketplaceJob) => {
+    const addrLabel = (localizeJobAddressLabel(job, locale) || job.city || "").trim();
+    const addrDetailRaw = (localizeJobAddressDetail(job, locale) ?? "").trim();
+    const primaryAddr = addrDetailRaw.length > 0 ? addrDetailRaw : addrLabel;
+    const scheduleText =
+      (job.schedule && String(job.schedule).trim()) || formatJobPostedScheduleLine(job.createdAt);
+    const jobNote = localizeJobNote(job, locale);
+    const extraNote = (jobNote ?? "").trim();
+    const categoryRaw = (job.serviceCategory ?? "").trim();
+    const recruitRole = partnerNotificationRoleLabel(locale, job.providerType);
+    return (
+      <View style={styles.incomingPreviewInner}>
+        <View style={styles.incomingPreviewUserRow}>
+          <View style={styles.incomingPreviewAvatar}>
+            {job.customerAvatarUrl ? (
+              <Image source={{ uri: job.customerAvatarUrl }} style={styles.incomingPreviewAvatarImg} />
+            ) : (
+              <Text style={styles.incomingPreviewAvatarText}>{initialsFromName(job.customerName)}</Text>
+            )}
+          </View>
+          <View style={styles.incomingPreviewUserCol}>
+            <Text style={styles.incomingPreviewName} numberOfLines={1}>
+              {job.customerName}
+            </Text>
+            {primaryAddr.length > 0 ? (
+              <View style={styles.incomingPreviewMetaRow}>
+                <Ionicons name="location-outline" size={14} color={C.primaryDeep} />
+                <Text style={styles.incomingPreviewMetaText} numberOfLines={2}>
+                  {primaryAddr}
+                </Text>
+              </View>
+            ) : null}
+            <View style={styles.incomingPreviewMetaRow}>
+              <Ionicons name="calendar-outline" size={14} color={C.primaryDeep} />
+              <Text style={styles.incomingPreviewMetaText} numberOfLines={1}>
+                {scheduleText.replace(/\s*·\s*/g, " ")}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.incomingPreviewContentRow}>
+          <View style={styles.incomingBriefcaseBox}>
+            <MaterialCommunityIcons name="briefcase-outline" size={20} color={C.primaryDeep} />
+          </View>
+          <View style={styles.incomingPreviewCenterCol}>
+            <View style={styles.incomingPreviewTagRow}>
+              <View style={styles.incomingBidChip}>
+                <Text style={styles.incomingBidChipText}>{t("worker.orders.bidCta")}</Text>
+              </View>
+              {categoryRaw ? (
+                <View style={[styles.incomingBidChip, styles.incomingCategoryChip]}>
+                  <Text style={[styles.incomingBidChipText, styles.incomingCategoryChipText]}>{categoryRaw}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.incomingPreviewNoteHead}>{t("worker.orders.incomingPreviewExtraHeading")}</Text>
+            <Text style={styles.incomingPreviewNoteBody} numberOfLines={5}>
+              {extraNote.length > 0 ? extraNote : t("worker.orders.incomingPreviewExtraEmpty")}
+            </Text>
+          </View>
+          <View style={styles.incomingPreviewRightCol}>
+            {job.budgetTotal != null && job.budgetTotal > 0 ? (
+              <View style={styles.incomingPreviewRightRow}>
+                <Ionicons name="wallet-outline" size={15} color={C.primaryDeep} />
+                <View style={styles.incomingPreviewRightBlock}>
+                  <Text style={styles.incomingPreviewRightLabel}>
+                    {t("worker.orders.incomingPreviewBudgetLabel")}
+                  </Text>
+                  <Text style={styles.incomingPreviewRightValue} numberOfLines={1}>
+                    {formatVnd(job.budgetTotal)}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+            {job.providerType ? (
+              <View style={styles.incomingPreviewRightRow}>
+                <Ionicons name="people-outline" size={15} color={C.primaryDeep} />
+                <View style={styles.incomingPreviewRightBlock}>
+                  <Text style={styles.incomingPreviewRightLabel}>
+                    {t("worker.orders.incomingPreviewRecruitLabel")}
+                  </Text>
+                  <Text style={styles.incomingPreviewRightValue} numberOfLines={2}>
+                    {recruitRole}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+          </View>
+        </View>
       </View>
     );
   };
@@ -1142,7 +1266,7 @@ export default function WorkerOrdersScreen() {
       </ScrollView>
 
       <Modal
-        visible={incomingModalJob != null}
+        visible={incomingModalJob != null && isOrdersScreenFocused}
         transparent
         animationType="slide"
         onRequestClose={handleIncomingRequestClose}
@@ -1154,31 +1278,73 @@ export default function WorkerOrdersScreen() {
             style={styles.incomingKeyboardAvoid}
           >
             {incomingModalJob ? (
-              <View style={[styles.incomingSheet, { paddingBottom: insets.bottom + 18 }]}>
-              <ScrollView
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-                style={styles.incomingScroll}
+              <View
+                style={[
+                  styles.incomingSheet,
+                  { paddingBottom: insets.bottom + (incomingStep === "preview" ? 8 : 18) },
+                ]}
               >
                 {incomingStep === "preview" ? (
-                  <>
-                    <Text style={styles.incomingSheetHeading}>{t("worker.orders.incomingModalTitle")}</Text>
-                    {incomingJobSummaryRows(incomingModalJob)}
-                    <Text style={styles.incomingDismissHint}>{t("worker.orders.incomingDismissNoBidHint")}</Text>
-                    <View style={styles.incomingBtnRow}>
-                      <Pressable
-                        style={[styles.incomingGhostBtn, { flex: 1 }]}
-                        onPress={() => dismissIncomingJob(incomingModalJob.id)}
-                      >
-                        <Text style={styles.incomingGhostBtnText}>{t("worker.orders.incomingDismissNoBid")}</Text>
-                      </Pressable>
-                      <Pressable style={[styles.incomingPrimaryBtn, { flex: 1 }]} onPress={() => setIncomingStep("bid")}>
-                        <Text style={styles.incomingPrimaryBtnText}>{t("worker.orders.incomingOpenBidForm")}</Text>
-                        <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-                      </Pressable>
+                  <View style={styles.incomingPreviewSheetBody}>
+                    <View style={styles.incomingHandle} />
+                    <View style={styles.incomingSectionHeader}>
+                      <View style={styles.incomingMegaphoneBox}>
+                        <Ionicons name="megaphone-outline" size={22} color={C.primaryDeep} />
+                      </View>
+                      <View style={styles.incomingSectionTitleWrap}>
+                        <View style={styles.incomingSectionTitleRow}>
+                          <Text style={styles.incomingSectionTitle} numberOfLines={5}>
+                            {workerIncomingJobHeadline(incomingModalJob, locale)}
+                          </Text>
+                          <Ionicons name="sparkles" size={16} color={C.primaryDeep} />
+                          <Ionicons name="sparkles" size={14} color={C.primary} />
+                        </View>
+                      </View>
+                      <View style={styles.incomingLatestBadge}>
+                        <Text style={styles.incomingLatestBadgeText}>{t("worker.orders.incomingLatestBadge")}</Text>
+                      </View>
                     </View>
-                  </>
-                ) : incomingStep === "bid" ? (
+                    <View style={styles.incomingPreviewShell}>
+                      {incomingPreviewCard(incomingModalJob)}
+                      <View style={styles.incomingPreviewActions}>
+                        <View style={styles.incomingBtnRow}>
+                          <Pressable
+                            style={[styles.incomingGhostBtn, styles.incomingGhostBtnRow, { flex: 1 }]}
+                            onPress={openIncomingJobChat}
+                            accessibilityRole="button"
+                            accessibilityLabel={t("worker.tabs.chat")}
+                          >
+                            <Ionicons name="chatbubble-outline" size={18} color={C.primaryDeep} />
+                            <Text style={styles.incomingGhostBtnText}>{t("worker.tabs.chat")}</Text>
+                          </Pressable>
+                          <Pressable
+                            style={[styles.incomingPrimaryBtn, { flex: 1 }]}
+                            onPress={() => setIncomingStep("bid")}
+                            accessibilityRole="button"
+                            accessibilityLabel={t("worker.orders.incomingOpenBidForm")}
+                          >
+                            <MaterialCommunityIcons name="format-list-bulleted" size={18} color="#FFFFFF" />
+                            <Text style={styles.incomingPrimaryBtnText}>
+                              {t("worker.orders.incomingOpenBidForm")}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                      <View style={styles.incomingPreviewFooter}>
+                        <Ionicons name="information-circle-outline" size={16} color={C.primaryDeep} />
+                        <Text style={styles.incomingDismissHint}>{t("worker.orders.incomingDismissNoBidHint")}</Text>
+                      </View>
+                    </View>
+                  </View>
+                ) : (
+                  <>
+                    <ScrollView
+                      keyboardShouldPersistTaps="handled"
+                      showsVerticalScrollIndicator={false}
+                      style={styles.incomingScrollCapped}
+                      contentContainerStyle={styles.incomingScrollContent}
+                    >
+                      {incomingStep === "bid" ? (
                   <>
                     <View style={styles.incomingBidHeaderRow}>
                       <Pressable
@@ -1194,6 +1360,9 @@ export default function WorkerOrdersScreen() {
                       </Pressable>
                     </View>
                     <Text style={styles.incomingSheetHeading}>{t("worker.orders.incomingBidTitle")}</Text>
+                    <Text style={styles.incomingBidJobHeadline} numberOfLines={2}>
+                      {workerIncomingJobHeadline(incomingModalJob, locale)}
+                    </Text>
                     <Text style={styles.incomingBidSub}>
                       {t("worker.orders.incomingBidSub", {
                         budget:
@@ -1309,16 +1478,18 @@ export default function WorkerOrdersScreen() {
                       <Pressable style={[styles.incomingGhostBtn, { flex: 1 }]} onPress={closeIncomingPostBidNoChat}>
                         <Text style={styles.incomingGhostBtnText}>{t("worker.orders.incomingClosePanel")}</Text>
                       </Pressable>
-                      <Pressable style={[styles.incomingPrimaryBtn, { flex: 1 }]} onPress={openIncomingPostBidChat}>
+                      <Pressable style={[styles.incomingPrimaryBtn, { flex: 1 }]} onPress={openIncomingJobChat}>
                         <Ionicons name="chatbubble-ellipses-outline" size={17} color="#FFFFFF" />
                         <Text style={styles.incomingPrimaryBtnText}>{t("worker.orders.incomingOpenChat")}</Text>
                       </Pressable>
                     </View>
                   </>
                 )}
-              </ScrollView>
-            </View>
-          ) : null}
+                    </ScrollView>
+                  </>
+                )}
+              </View>
+            ) : null}
           </KeyboardAvoidingView>
         </View>
       </Modal>
@@ -1803,24 +1974,258 @@ const styles = StyleSheet.create({
   },
   incomingBackdropFill: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(0,0,0,0.48)",
+    backgroundColor: "rgba(15,23,42,0.52)",
   },
   incomingKeyboardAvoid: {
     width: "100%",
+    flexGrow: 0,
   },
   incomingSheet: {
     backgroundColor: C.surface,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    paddingHorizontal: 18,
-    paddingTop: 16,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: C.border,
     maxHeight: "88%",
+    alignSelf: "stretch",
+    flexGrow: 0,
+    flexShrink: 1,
+    ...workerShadowSoft,
   },
 
-  incomingScroll: {
+  incomingPreviewSheetBody: {
+    flexGrow: 0,
+  },
+  incomingScrollContent: {
+    flexGrow: 0,
+    paddingBottom: 8,
+  },
+  incomingScrollCapped: {
     maxHeight: 520,
+  },
+  incomingHandle: {
+    alignSelf: "center",
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: C.border,
+    marginBottom: 16,
+  },
+  incomingSectionHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginBottom: 14,
+  },
+  incomingMegaphoneBox: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: C.primaryFaint,
+    borderWidth: 1,
+    borderColor: C.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  incomingSectionTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    paddingTop: 2,
+  },
+  incomingSectionTitleRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
+  },
+  incomingSectionTitle: {
+    color: C.primaryDeep,
+    fontSize: 15,
+    fontWeight: "900",
+    letterSpacing: -0.2,
+    lineHeight: 21,
+  },
+  incomingLatestBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: C.primary,
+  },
+  incomingLatestBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+  incomingPreviewShell: {
+    backgroundColor: C.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: C.border,
+    overflow: "hidden",
+    ...workerShadowSoft,
+  },
+  incomingPreviewInner: {
+    padding: 16,
+  },
+  incomingPreviewActions: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    paddingTop: 2,
+  },
+  incomingPreviewFooter: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    backgroundColor: C.primaryFaint,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: C.primarySoft,
+  },
+  incomingPreviewUserRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    marginBottom: 14,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.divider,
+  },
+  incomingPreviewAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: C.primaryFaint,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  incomingPreviewAvatarImg: { width: 48, height: 48, borderRadius: 24 },
+  incomingPreviewAvatarText: {
+    fontSize: 16,
+    fontWeight: "900",
+    color: C.primaryDeep,
+  },
+  incomingPreviewUserCol: { flex: 1, minWidth: 0, gap: 6 },
+  incomingPreviewName: {
+    fontSize: 16,
+    fontWeight: "900",
+    color: C.text,
+  },
+  incomingPreviewMetaRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 4,
+  },
+  incomingPreviewMetaText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    color: C.textMuted,
+    lineHeight: 17,
+  },
+  incomingPreviewContentRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+  incomingBriefcaseBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: C.primaryFaint,
+    borderWidth: 1,
+    borderColor: C.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  incomingPreviewCenterCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+  },
+  incomingPreviewTagRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    alignItems: "center",
+  },
+  incomingBidChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: C.primary,
+  },
+  incomingBidChipText: {
+    fontSize: 10,
+    fontWeight: "900",
+    color: "#FFFFFF",
+    letterSpacing: 0.2,
+  },
+  incomingCategoryChip: {
+    backgroundColor: C.primaryFaint,
+    borderWidth: 1,
+    borderColor: C.primarySoft,
+  },
+  incomingCategoryChipText: {
+    color: C.primaryDeep,
+    fontWeight: "800",
+  },
+  incomingPreviewNoteHead: {
+    fontSize: 14,
+    fontWeight: "900",
+    color: C.text,
+    letterSpacing: -0.2,
+  },
+  incomingPreviewNoteBody: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: C.textMuted,
+    lineHeight: 17,
+  },
+  incomingPreviewRightCol: {
+    width: "34%",
+    alignItems: "flex-end",
+    gap: 12,
+  },
+  incomingPreviewRightRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 5,
+    width: "100%",
+    justifyContent: "flex-end",
+  },
+  incomingPreviewRightBlock: {
+    flexShrink: 1,
+    alignItems: "flex-end",
+    gap: 2,
+    maxWidth: "100%",
+  },
+  incomingPreviewRightLabel: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: C.textMuted,
+    textAlign: "right",
+    letterSpacing: 0.1,
+  },
+  incomingPreviewRightValue: {
+    fontSize: 13,
+    fontWeight: "900",
+    color: C.primaryDeep,
+    textAlign: "right",
+    letterSpacing: -0.2,
+  },
+  incomingGhostBtnRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
   },
   incomingSheetHeading: {
     color: C.text,
@@ -1829,52 +2234,98 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     marginBottom: 4,
   },
+  incomingBidJobHeadline: {
+    marginTop: 2,
+    marginBottom: 8,
+    color: C.primaryDeep,
+    fontSize: 14,
+    fontWeight: "800",
+    lineHeight: 20,
+  },
+  incomingHintCallout: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginTop: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: C.primaryFaint,
+    borderWidth: 1,
+    borderColor: C.primarySoft,
+  },
   incomingDismissHint: {
-    marginTop: 12,
-    fontSize: 11,
-    lineHeight: 16,
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
     color: C.textMuted,
     fontWeight: "600",
   },
   incomingSummary: {
-    marginTop: 10,
-    gap: 8,
+    marginTop: 12,
+    gap: 14,
+    padding: 16,
+    borderRadius: 18,
+    backgroundColor: C.surfaceAlt,
+    borderWidth: 1,
+    borderColor: C.border,
   },
-  incomingRow: {
+  incomingSummaryRow: {
     flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  incomingIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.border,
     alignItems: "center",
-    gap: 8,
+    justifyContent: "center",
   },
-  incomingRowPad: { paddingLeft: 2 },
-  incomingRowTop: { alignItems: "flex-start" },
-  incomingRowText: {
+  incomingSummaryTextCol: {
     flex: 1,
-    color: C.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
+    minWidth: 0,
+    gap: 3,
   },
-  incomingRowMuted: {
-    color: C.textSubtle,
+  incomingRowMeta: {
     fontSize: 11,
-    fontWeight: "600",
+    fontWeight: "800",
+    color: C.textSubtle,
+    letterSpacing: 0.2,
   },
+  incomingRowEmphasis: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: C.text,
+    lineHeight: 20,
+  },
+  incomingRowAddress: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: C.textMuted,
+    lineHeight: 19,
+  },
+  incomingRowTop: { alignItems: "flex-start" },
   incomingNoteHead: {
     color: C.text,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "800",
     marginBottom: 2,
   },
   incomingNoteBody: {
     color: C.textMuted,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 17,
     fontWeight: "600",
   },
   incomingBtnRow: {
     flexDirection: "row",
     alignItems: "stretch",
     gap: 10,
-    marginTop: 16,
+    marginTop: 0,
   },
   incomingPrimaryBtn: {
     flexDirection: "row",

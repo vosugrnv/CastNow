@@ -1,4 +1,4 @@
-const MAPBOX_TOKEN = (process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN ?? "").trim();
+import { getMapboxAccessToken } from "./mapboxAccessToken";
 
 export type MapboxAddressSuggestion = {
   id: string;
@@ -47,14 +47,15 @@ export async function searchMapboxAddressSuggestions(
   },
 ): Promise<MapboxAddressSuggestion[]> {
   const q = query.trim();
-  if (!MAPBOX_TOKEN || q.length < 2) return [];
+  const token = getMapboxAccessToken();
+  if (!token || q.length < 2) return [];
 
   const limit = Math.min(Math.max(options?.limit ?? 6, 1), 10);
   const proximity = options?.proximity;
 
   const base = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(q)}.json`;
   const u = new URL(base);
-  u.searchParams.set("access_token", MAPBOX_TOKEN);
+  u.searchParams.set("access_token", token);
   u.searchParams.set("limit", String(limit));
   u.searchParams.set("language", "vi");
   u.searchParams.set("country", "vn");
@@ -98,5 +99,5 @@ export async function searchMapboxAddressSuggestions(
 }
 
 export function isMapboxGeocodingConfigured(): boolean {
-  return MAPBOX_TOKEN.length > 0;
+  return getMapboxAccessToken().length > 0;
 }

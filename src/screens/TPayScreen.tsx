@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Platform,
   Pressable,
   RefreshControl,
@@ -42,6 +43,12 @@ const CREDIT_TYPES = new Set(["topup", "booking_income", "refund", "adjustment"]
 
 function formatVnd(n: number): string {
   return new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.round(n))) + " đ";
+}
+
+function avatarInitial(displayName: string | undefined): string {
+  const t = (displayName ?? "").trim();
+  if (!t) return "?";
+  return t.charAt(0).toLocaleUpperCase("vi-VN");
 }
 
 function signedMoneyParts(tx: WalletTransaction): { sign: "+" | "−"; amount: number; positive: boolean } {
@@ -113,6 +120,7 @@ export default function TPayScreen() {
   }, [route.params?.initialTab]);
 
   const uid = user?.authUid ?? "";
+  const walletAvatarUri = user?.avatarUri?.trim() || "";
 
   const load = useCallback(async () => {
     if (!uid) return;
@@ -243,7 +251,11 @@ export default function TPayScreen() {
                     </View>
                   </View>
                   <View style={styles.brandCircle}>
-                    <Text style={styles.brandMark}>t</Text>
+                    {walletAvatarUri ? (
+                      <Image source={{ uri: walletAvatarUri }} style={styles.brandAvatar} resizeMode="cover" />
+                    ) : (
+                      <Text style={styles.brandMark}>{avatarInitial(user?.displayName)}</Text>
+                    )}
                   </View>
                 </View>
                 <View style={styles.cardDivider} />
@@ -409,7 +421,9 @@ const styles = StyleSheet.create({
     backgroundColor: C.orange,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
+  brandAvatar: { width: 40, height: 40, borderRadius: 20 },
   brandMark: { color: "#FFF", fontWeight: "900", fontSize: 18 },
   cardDivider: { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginVertical: 14 },
   cardDividerLight: { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginVertical: 10 },

@@ -18,9 +18,15 @@ import { ImeSafeTextInput } from "../../components/ImeSafeTextInput";
 import { LocationMapPreview } from "../../components/LocationMapPreview";
 import { loadPersistedBookingAddresses, deleteBookingAddress, saveBookingAddressChanges } from "../../lib/bookingAddresses";
 import { tryCurrentLocationAddress } from "../../lib/currentLocationAddress";
+import {
+  isMapboxGeocodingConfigured,
+  searchMapboxAddressSuggestions,
+  type MapboxAddressSuggestion,
+} from "../../lib/mapboxGeocoding";
 import { marketplaceJobDisplayTitle, type BookingProviderType } from "../../lib/bookingTitles";
 import { parseBudgetVndInput, formatBudgetVndInput, parseBookingScheduleToParts } from "../../lib/jobPublicCode";
 import { isValidPersonName, isValidPlaceLabel } from "../../lib/personName";
+import { isRuntimeEmulator } from "../../lib/runtimeTargets";
 import { isSupabaseConfigured } from "../../lib/supabase";
 import { useLocale } from "../../contexts/LocaleContext";
 import { getServiceTitle } from "../../i18n/services";
@@ -110,6 +116,11 @@ export function AddressSelectScreen({ navigation, route }: Props) {
     note: "",
   });
   const [editSaving, setEditSaving] = useState(false);
+  const [editAddrSuggestions, setEditAddrSuggestions] = useState<MapboxAddressSuggestion[]>([]);
+  const [editAddrSuggestLoading, setEditAddrSuggestLoading] = useState(false);
+  /** Khi user chọn dòng gợi ý — null nghĩa là dùng geocode khi lưu hoặc giữ tọa độ cũ. */
+  const [editPickedCoords, setEditPickedCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const editSuggestAbortRef = useRef<AbortController | null>(null);
   const [extraReqRemountToken, setExtraReqRemountToken] = useState("");
   const [extraReqInitial, setExtraReqInitial] = useState("");
   const editPrefilledRef = useRef<string | null>(null);
@@ -332,6 +343,9 @@ export function AddressSelectScreen({ navigation, route }: Props) {
         return [geo, ...savedOnly];
       });
       setSelectedAddressId(geo.id);
+      if (isRuntimeEmulator()) {
+        Alert.alert(t("booking.locationSimulatorTitle"), t("booking.locationSimulatorBody"));
+      }
     } finally {
       setLocationLoading(false);
     }
@@ -341,6 +355,8 @@ export function AddressSelectScreen({ navigation, route }: Props) {
 
   const beginEditAddress = useCallback((item: AddressItem) => {
     setEditingId(item.id);
+    setEditAddrSuggestions([]);
+    setEditPickedCoords(null);
     let p = (item.phone ?? "").replace(/\D/g, "");
     if (p.startsWith("84") && p.length >= 10) p = `0${p.slice(2)}`;
     setEditDraft({
@@ -351,6 +367,48 @@ export function AddressSelectScreen({ navigation, route }: Props) {
       note: item.note ?? "",
     });
   }, []);
+
+  useEffect(() => {
+    if (!editingId || !isMapboxGeocodingConfigured()) {
+      setEditAddrSuggestions([]);
+      return;
+    }
+    const q = editDraft.detail.trim();
+    if (q.length < 3) {
+      setEditAddrSuggestions([]);
+      return;
+    }
+    const editingItem = addressList.find((a) => a.id === editingId);
+    const proximity: [number, number] | undefined =
+      editingItem &&
+      typeof editingItem.lng === "number" &&
+      typeof editingItem.lat === "number" &&
+      Number.isFinite(editingItem.lng) &&
+      Number.isFinite(editingItem.lat)
+        ? [editingItem.lng, editingItem.lat]
+        : undefined;
+
+    editSuggestAbortRef.current?.abort();
+    const ac = new AbortController();
+    editSuggestAbortRef.current = ac;
+    const timer = setTimeout(() => {
+      setEditAddrSuggestLoading(true);
+      void searchMapboxAddressSuggestions(q, { limit: 6, proximity, signal: ac.signal })
+        .then((rows) => {
+          if (!ac.signal.aborted) setEditAddrSuggestions(rows);
+        })
+        .catch(() => {
+          if (!ac.signal.aborted) setEditAddrSuggestions([]);
+        })
+        .finally(() => {
+          if (!ac.signal.aborted) setEditAddrSuggestLoading(false);
+        });
+    }, 420);
+    return () => {
+      clearTimeout(timer);
+      ac.abort();
+    };
+  }, [editingId, editDraft.detail, addressList]);
 
   const commitEditAddress = useCallback(
     async (prev: AddressItem) => {
@@ -365,13 +423,43 @@ export function AddressSelectScreen({ navigation, route }: Props) {
       }
       setEditSaving(true);
       try {
+        const detailTrim = editDraft.detail.trim();
+        const detailChanged = detailTrim !== prev.detail.trim();
+
+        let lat =
+          typeof prev.lat === "number" && Number.isFinite(prev.lat) ? prev.lat : undefined;
+        let lng =
+          typeof prev.lng === "number" && Number.isFinite(prev.lng) ? prev.lng : undefined;
+
+        if (editPickedCoords) {
+          lat = editPickedCoords.lat;
+          lng = editPickedCoords.lng;
+        } else if (isMapboxGeocodingConfigured() && detailChanged) {
+          const proximity: [number, number] | undefined =
+            typeof prev.lng === "number" &&
+            typeof prev.lat === "number" &&
+            Number.isFinite(prev.lng) &&
+            Number.isFinite(prev.lat)
+              ? [prev.lng, prev.lat]
+              : undefined;
+          const hits = await searchMapboxAddressSuggestions(detailTrim, { limit: 1, proximity });
+          if (hits[0]) {
+            lat = hits[0].lat;
+            lng = hits[0].lng;
+          } else {
+            Alert.alert(t("booking.address.geocodeFailTitle"), t("booking.address.geocodeFailBody"));
+            return;
+          }
+        }
+
         const next: AddressItem = {
           ...prev,
           label: editDraft.label.trim(),
-          detail: editDraft.detail.trim(),
+          detail: detailTrim,
           contactName: editDraft.contactName.trim(),
           phone: editDraft.phone.trim(),
           note: editDraft.note.trim() || undefined,
+          ...(lat != null && lng != null ? { lat, lng } : {}),
         };
         const { address: saved, remoteSynced } = await saveBookingAddressChanges(user?.authUid, prev, next);
         setAddressList((list) => {
@@ -393,7 +481,7 @@ export function AddressSelectScreen({ navigation, route }: Props) {
         setEditSaving(false);
       }
     },
-    [editDraft, t, user?.authUid],
+    [editDraft, editPickedCoords, t, user?.authUid],
   );
 
   const confirmDeleteAddress = useCallback(
@@ -537,14 +625,48 @@ export function AddressSelectScreen({ navigation, route }: Props) {
                       style={styles.editInput}
                     />
                     <Text style={styles.editFieldLabel}>{t("booking.address.detail")}</Text>
+                    {isMapboxGeocodingConfigured() ? (
+                      <Text style={styles.editHintMuted}>{t("booking.address.addressSearchHint")}</Text>
+                    ) : (
+                      <Text style={styles.editHintMuted}>{t("booking.address.addressSearchNoTokenHint")}</Text>
+                    )}
                     <TextInput
                       value={editDraft.detail}
-                      onChangeText={(v) => setEditDraft((d) => ({ ...d, detail: v }))}
+                      onChangeText={(v) => {
+                        setEditPickedCoords(null);
+                        setEditDraft((d) => ({ ...d, detail: v }));
+                      }}
                       placeholder={t("booking.address.detailPlaceholder")}
                       placeholderTextColor="#9CA3AF"
                       multiline
                       style={[styles.editInput, styles.editInputArea]}
                     />
+                    {isMapboxGeocodingConfigured() && (editAddrSuggestLoading || editAddrSuggestions.length > 0) ? (
+                      <View style={styles.editSuggestBox}>
+                        {editAddrSuggestLoading ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={bookingTheme.colors.primary}
+                            style={{ padding: 8 }}
+                          />
+                        ) : null}
+                        {editAddrSuggestions.map((s) => (
+                          <Pressable
+                            key={s.id}
+                            style={styles.editSuggestRow}
+                            onPress={() => {
+                              setEditDraft((d) => ({ ...d, detail: s.label }));
+                              setEditPickedCoords({ lat: s.lat, lng: s.lng });
+                              setEditAddrSuggestions([]);
+                            }}
+                          >
+                            <Text style={styles.editSuggestRowText} numberOfLines={3}>
+                              {s.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
                     <Text style={styles.editFieldLabel}>{t("booking.address.contact")}</Text>
                     <TextInput
                       value={editDraft.contactName}
@@ -1102,6 +1224,28 @@ const styles = StyleSheet.create({
   editFieldLabelFirst: {
     marginTop: 0,
   },
+  editHintMuted: {
+    fontSize: 11,
+    color: "#94A3B8",
+    marginTop: -4,
+    marginBottom: 6,
+  },
+  editSuggestBox: {
+    maxHeight: 200,
+    borderWidth: 1,
+    borderColor: bookingTheme.colors.border,
+    borderRadius: bookingTheme.radius.md,
+    backgroundColor: "#FAFAFA",
+    overflow: "hidden",
+    marginBottom: 4,
+  },
+  editSuggestRow: {
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: bookingTheme.colors.border,
+  },
+  editSuggestRowText: { fontSize: 13, color: bookingTheme.colors.text },
   editInput: {
     backgroundColor: "#FFFFFF",
     borderRadius: bookingTheme.radius.md,

@@ -7,7 +7,6 @@ export type AccountStackParamList = {
   Help: undefined;
   Settings: undefined;
   LanguageSelect: undefined;
-  WorkerApp: undefined;
   MemberInfo: { entrySource?: MemberInfoEntrySource } | undefined;
   CPointsHistory: undefined;
   CPointsHowTo: undefined;

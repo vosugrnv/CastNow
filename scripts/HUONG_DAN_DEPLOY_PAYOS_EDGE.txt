@@ -5,7 +5,7 @@ Mục đích: Sau khi user thanh toán PayOS, app gọi function này để xác
 
 A) Deploy bằng CLI (nhanh nhất)
 -------------------------------
-1. Đăng nhập Supabase đúng tài khoản sở hữu project CastNow (ref: haqjormtknleryjztksd):
+1. Đăng nhập Supabase đúng tài khoản sở hữu project CastNow (ref: lknqendwggzqcoiyygdb):
      npx supabase login
 
    Nếu `supabase projects list` KHÔNG thấy project CastNow → dùng Access Token (bước 2).
@@ -26,7 +26,7 @@ A) Deploy bằng CLI (nhanh nhất)
 
 B) Deploy thủ công trên Dashboard
 ---------------------------------
-1. Mở: https://supabase.com/dashboard/project/haqjormtknleryjztksd/functions
+1. Mở: https://supabase.com/dashboard/project/lknqendwggzqcoiyygdb/functions
 
 2. New function → tên: payos-confirm
 
@@ -45,7 +45,7 @@ C) Kiểm tra sau deploy
 ----------------------
 - OPTIONS không còn 404:
     curl -s -o /dev/null -w "%{http_code}\n" -X OPTIONS \
-      "https://haqjormtknleryjztksd.supabase.co/functions/v1/payos-confirm"
+      "https://lknqendwggzqcoiyygdb.supabase.co/functions/v1/payos-confirm"
   Kỳ vọng: 200 (hoặc 204), không phải 404.
 
 - Test thật trên app: Ví CastNow → Nạp tiền → PayOS → thanh toán → quay app → số dư tăng.

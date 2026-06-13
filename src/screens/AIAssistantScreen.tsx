@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -6,13 +6,13 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useLocale } from "../contexts/LocaleContext";
+import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../components/ImeSafeTextInput";
 
 /** Chừa chỗ cho bottom tab (nút AI tròn + thanh tab). */
 const BOTTOM_TAB_CLEARANCE = 96;
@@ -91,15 +91,19 @@ export default function AIAssistantScreen({ onOpenBooking }: AIAssistantScreenPr
     [appendExchange, chipReplyKeys, prompts, t],
   );
 
-  const [draft, setDraft] = useState("");
-  const canSend = draft.trim().length > 0;
+  const draftRef = useRef<ImeSafeTextInputHandle>(null);
+  const draftLiveRef = useRef("");
+  const [draftUiGen, bumpDraftUi] = useReducer((x: number) => x + 1, 0);
+  const canSend = useMemo(() => draftLiveRef.current.trim().length > 0, [draftUiGen]);
 
   const handleSend = useCallback(() => {
-    const text = draft.trim();
+    const text = draftLiveRef.current.trim();
     if (!text) return;
-    setDraft("");
+    draftLiveRef.current = "";
+    draftRef.current?.setNativeValue("");
+    startTransition(() => bumpDraftUi());
     appendExchange(text, t("assistant.followUp"));
-  }, [appendExchange, draft, t]);
+  }, [appendExchange, t]);
 
   const bottomPad = Math.max(insets.bottom, 10) + BOTTOM_TAB_CLEARANCE;
 
@@ -211,9 +215,13 @@ export default function AIAssistantScreen({ onOpenBooking }: AIAssistantScreenPr
         <View style={[styles.composerWrap, { paddingBottom: bottomPad }]}>
           <View style={styles.composer}>
             <Ionicons name="add-circle-outline" size={22} color="#94A3B8" />
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
+            <ImeSafeTextInput
+              ref={draftRef}
+              initialValue=""
+              onTyping={(text) => {
+                draftLiveRef.current = text;
+                startTransition(() => bumpDraftUi());
+              }}
               placeholder={t("assistant.inputPlaceholder")}
               placeholderTextColor="#94A3B8"
               style={styles.composerInput}

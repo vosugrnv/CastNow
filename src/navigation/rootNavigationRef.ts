@@ -2,7 +2,7 @@ import { createNavigationContainerRef } from "@react-navigation/native";
 
 import type { CustomerTabsParamList } from "./customerTabsTypes";
 
-/** Ref tới tab gốc — luôn có `Home` / `Account` (kể cả khi đang ở WorkerApp). */
+/** Ref tới `BottomTabs` — luôn có `Home` / `Account` / `Activity` / … */
 export const rootNavigationRef = createNavigationContainerRef<CustomerTabsParamList>();
 
 export function rootNavigateHomeToChatList(

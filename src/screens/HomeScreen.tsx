@@ -19,6 +19,7 @@ import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import CastNowServiceTile from "../components/CastNowServiceTile";
+import { PartnerHomeScheduleEditor } from "../components/PartnerHomeScheduleEditor";
 import WorkerModeSwitchButton from "../components/WorkerModeSwitchButton";
 import {
   CASTNOW_HOME_PROMO_IMAGES,
@@ -77,9 +78,9 @@ const promoMeta: PromoSlideMeta[] = [
 ];
 
 const rewardImages = [
-  CASTNOW_HOME_REWARD_IMAGES.foodPartner,
+  CASTNOW_HOME_REWARD_IMAGES.topup,
+  CASTNOW_HOME_REWARD_IMAGES.highlands,
   CASTNOW_HOME_REWARD_IMAGES.restaurant,
-  CASTNOW_HOME_REWARD_IMAGES.dining,
 ] as const;
 
 const cardShadow = Platform.select({
@@ -317,10 +318,14 @@ export default function HomeScreen({
   const { refreshMarketplaceRemote } = useMarketplace();
   const { pointsDisplay } = useCPoints();
   const { unreadCount: notificationUnreadCount } = useCustomerNotificationFeed();
-  const { mode } = useAppMode();
+  const { mode, isWorkerEnabled } = useAppMode();
   const customerChatUnread = useCustomerHomeChatUnreadDot();
   const workerChatUnread = useWorkerAnyCustomerUnread();
-  const showChatUnreadDot = mode === "worker" ? workerChatUnread : customerChatUnread;
+  const showChatUnreadDot = isWorkerEnabled
+    ? workerChatUnread || customerChatUnread
+    : mode === "worker"
+      ? workerChatUnread
+      : customerChatUnread;
   const { locale, t } = useLocale();
   const partnerUser = isCastNowPartner(user);
   const { homeServices } = useFavoriteServices();
@@ -350,10 +355,10 @@ export default function HomeScreen({
         return;
       }
       void loadWalletBalance();
-      if (mode === "worker" && partnerUser && isSupabaseConfigured) {
+      if (isWorkerEnabled && isSupabaseConfigured) {
         void refreshMarketplaceRemote();
       }
-    }, [isLoggedIn, loadWalletBalance, mode, partnerUser, refreshMarketplaceRemote]),
+    }, [isLoggedIn, loadWalletBalance, isWorkerEnabled, refreshMarketplaceRemote]),
   );
 
   const walletBalanceLabel = useMemo(() => {
@@ -393,7 +398,7 @@ export default function HomeScreen({
       homeCopy.rewards.map((reward, index) => ({
         id: String(index + 1),
         ...reward,
-        imageUri: rewardImages[index] ?? rewardImages[0],
+        imageSource: rewardImages[index] ?? rewardImages[0],
       })),
     [homeCopy.rewards],
   );
@@ -441,6 +446,13 @@ export default function HomeScreen({
     });
   }, [navigation]);
 
+  const openPartnerWorkSchedule = useCallback(() => {
+    const tabNav = navigation.getParent();
+    (tabNav as { navigate: (name: string, params?: object) => void } | undefined)?.navigate("Account", {
+      screen: "PartnerSchedule",
+    });
+  }, [navigation]);
+
   const LOOKBOOK_SERVICE_ID = "3";
 
   const handlePromoPress = useCallback(
@@ -457,6 +469,9 @@ export default function HomeScreen({
     },
     [locale, onOpenBooking, openPartnerRegistration],
   );
+
+  /** Đối tác đã duyệt: luôn thấy đăng ký ca trên Trang chủ (không phụ thuộc chế độ Khách/Đối tác ở thanh chuyển). */
+  const showPartnerShiftSection = isLoggedIn && isWorkerEnabled;
 
   return (
     <>
@@ -478,7 +493,7 @@ export default function HomeScreen({
               notificationUnreadCount={notificationUnreadCount}
               notificationsA11yLabel={t("notif.customer.screenTitle")}
               showChatUnreadDot={showChatUnreadDot}
-              showWorkerModeSwitch={mode !== "worker"}
+              showWorkerModeSwitch={!isWorkerEnabled}
             />
             <View style={styles.summaryOverlap}>
               <WalletPointsSummary
@@ -505,31 +520,55 @@ export default function HomeScreen({
         )}
 
         <View style={[styles.sectionCard, isLoggedIn ? styles.sectionCardLoggedIn : null]}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>{t("home.categories")}</Text>
-            <View style={styles.sectionHeaderRight}>
-              <TouchableOpacity activeOpacity={0.85} onPress={onOpenExploreServices} style={styles.viewAllBtn}>
-                <Text style={styles.sectionLink}>{t("home.viewAll")}</Text>
-              </TouchableOpacity>
-              <Feather name="chevron-right" size={18} color={C.linkTeal} />
-            </View>
-          </View>
+          {showPartnerShiftSection ? (
+            <>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>{t("home.shiftRegistrationTitle")}</Text>
+                <View style={styles.sectionHeaderRight}>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={openPartnerWorkSchedule}
+                    style={styles.viewAllBtn}
+                  >
+                    <Text style={styles.sectionLink}>{t("home.shiftFullScheduleLink")}</Text>
+                  </TouchableOpacity>
+                  <Feather name="chevron-right" size={18} color={C.linkTeal} />
+                </View>
+              </View>
+              <View style={styles.shiftPartnerBlock}>
+                <Text style={styles.shiftRegistrationSubtitle}>{t("home.shiftRegistrationSubtitle")}</Text>
+                <PartnerHomeScheduleEditor />
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>{t("home.categories")}</Text>
+                <View style={styles.sectionHeaderRight}>
+                  <TouchableOpacity activeOpacity={0.85} onPress={onOpenExploreServices} style={styles.viewAllBtn}>
+                    <Text style={styles.sectionLink}>{t("home.viewAll")}</Text>
+                  </TouchableOpacity>
+                  <Feather name="chevron-right" size={18} color={C.linkTeal} />
+                </View>
+              </View>
 
-          <View style={styles.servicesGrid}>
-            {localizedServices.map((item) => (
-              <CastNowServiceTile
-                key={item.id}
-                item={item}
-                badge="none"
-                onPress={() =>
-                  onOpenBooking({
-                    id: item.id,
-                    title: getServiceTitle(locale, item.id, item.title),
-                  })
-                }
-              />
-            ))}
-          </View>
+              <View style={styles.servicesGrid}>
+                {localizedServices.map((item) => (
+                  <CastNowServiceTile
+                    key={item.id}
+                    item={item}
+                    badge="none"
+                    onPress={() =>
+                      onOpenBooking({
+                        id: item.id,
+                        title: getServiceTitle(locale, item.id, item.title),
+                      })
+                    }
+                  />
+                ))}
+              </View>
+            </>
+          )}
         </View>
 
         <View style={styles.promoSection}>
@@ -557,7 +596,7 @@ export default function HomeScreen({
             {localizedRewards.map((item) => (
               <TouchableOpacity key={item.id} activeOpacity={0.9} style={styles.rewardCard} onPress={rewardsSoon}>
                 <ImageBackground
-                  source={{ uri: item.imageUri }}
+                  source={item.imageSource}
                   style={styles.rewardImage}
                   imageStyle={styles.rewardImageStyle}
                   resizeMode="cover"
@@ -779,6 +818,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     color: C.linkTeal,
+  },
+  shiftPartnerBlock: {
+    alignItems: "stretch",
+    paddingTop: 2,
+    paddingBottom: 4,
+    gap: 12,
+  },
+  shiftRegistrationSubtitle: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: "#64748B",
+    fontWeight: "600",
+    paddingHorizontal: 2,
+    marginBottom: -4,
   },
   servicesGrid: {
     flexDirection: "row",

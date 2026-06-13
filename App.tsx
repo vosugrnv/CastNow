@@ -24,6 +24,7 @@ import { SafeAreaProvider, SafeAreaView, initialWindowMetrics, useSafeAreaInsets
 import ForgotPasswordModal from "./src/components/auth/ForgotPasswordModal";
 import PhoneOtpModal from "./src/components/auth/PhoneOtpModal";
 import CastNowLogo from "./src/components/CastNowLogo";
+import { MandatoryNativeUpdateGate } from "./src/components/MandatoryNativeUpdateGate";
 import ThemeLoadingScreen from "./src/components/ThemeLoadingScreen";
 import BottomTabs from "./src/navigation/BottomTabs";
 import { rootNavigationRef } from "./src/navigation/rootNavigationRef";
@@ -39,6 +40,7 @@ import { NotificationProvider } from "./src/contexts/NotificationContext";
 import { UserData, UserProvider, useUser } from "./src/contexts/UserContext";
 import { signInUserAccountWithPhone, signUpWithPhone } from "./src/lib/supabaseService";
 import { shouldSuppressWorkerAccountNavToOrders } from "./src/lib/workerAccountDeepLinkGuard";
+import { ExpoOtaOnColdStart } from "./src/lib/ExpoOtaOnColdStart";
 import { formatErrorMessage } from "./src/lib/formatErrorMessage";
 import { ImeSafeTextInput } from "./src/components/ImeSafeTextInput";
 import {
@@ -92,25 +94,28 @@ export default function App() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <LocaleProvider>
-        <UserProvider>
-          <CustomerChatReadProvider>
-          <WorkerChatReadProvider>
-          <AppMode.AppModeProvider>
-            <MarketplaceProvider>
-              <CustomerNotificationFeedProvider>
-                <NotificationProvider>
-                  <CPointsProvider>
-                    <FavoriteServicesProvider>
-                      <AppContent />
-                    </FavoriteServicesProvider>
-                  </CPointsProvider>
-                </NotificationProvider>
-              </CustomerNotificationFeedProvider>
-            </MarketplaceProvider>
-          </AppMode.AppModeProvider>
-          </WorkerChatReadProvider>
-          </CustomerChatReadProvider>
-        </UserProvider>
+          <MandatoryNativeUpdateGate>
+            <ExpoOtaOnColdStart />
+            <UserProvider>
+              <CustomerChatReadProvider>
+                <WorkerChatReadProvider>
+                  <AppMode.AppModeProvider>
+                    <MarketplaceProvider>
+                      <CustomerNotificationFeedProvider>
+                        <NotificationProvider>
+                          <CPointsProvider>
+                            <FavoriteServicesProvider>
+                              <AppContent />
+                            </FavoriteServicesProvider>
+                          </CPointsProvider>
+                        </NotificationProvider>
+                      </CustomerNotificationFeedProvider>
+                    </MarketplaceProvider>
+                  </AppMode.AppModeProvider>
+                </WorkerChatReadProvider>
+              </CustomerChatReadProvider>
+            </UserProvider>
+          </MandatoryNativeUpdateGate>
         </LocaleProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
@@ -124,7 +129,8 @@ function WorkerAccountDeepLink() {
       if (!rootNavigationRef.isReady()) return;
       if (mode === "worker") {
         if (shouldSuppressWorkerAccountNavToOrders()) return;
-        rootNavigationRef.navigate("Account", { screen: "WorkerApp" });
+        /** Quản lý đơn casting nằm tab Activity (`WorkerCastingTabStack`), không còn nhúng `WorkerApp` trong Tài khoản. */
+        rootNavigationRef.navigate("Activity");
       }
     });
     return () => cancelAnimationFrame(id);

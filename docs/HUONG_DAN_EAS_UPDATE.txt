@@ -1,0 +1,37 @@
+CastNow — EAS Update (OTA)
+
+Điều kiện
+---------
+- Đã cài `expo-updates`, `app.json` có `runtimeVersion` là **chuỗi** trùng `version` (vd. `"1.0.0"`) và `updates.url` (project Expo).
+- `eas.json` mỗi profile build có `channel` (development / preview / production) trùng kênh khi publish.
+
+Bản native trên máy user
+-------------------------
+- OTA chỉ cập nhật **JavaScript + asset** bundle; **native code / plugin mới** vẫn cần **build store mới** (`eas build`).
+- Sau khi thêm OTA lần đầu: cần **một lần build APK/IPA mới** (preview hoặc production) rồi mới gửi `eas update` có tác dụng trên build đó.
+
+Publish OTA
+------------
+  eas login
+  npm run update:preview
+  # hoặc
+  npm run update:production
+
+Tuỳ chọn đổi mô tả từng lần:
+
+  npx eas-cli update --channel preview --message "Sửa lỗi ví"
+
+Kiểm tra: Expo → project castnow → Updates, hoặc `eas update:list`.
+
+Ghi chú
+-------
+- `__DEV__` (Metro) không tải OTA; `ExpoOtaOnColdStart` chỉ chạy trên bản cài / dev client release.
+- Khi tăng `version` trong `app.json` (store release), **tăng luôn `runtimeVersion`** cùng giá trị — cần publish OTA cho runtime mới sau khi user cài bản native mới.
+
+Bắt buộc cập nhật store (native mới)
+------------------------------------
+- Migration `041_app_native_version_policy.sql`: bảng `app_native_version_policy` (một dòng `id=1`).
+- App so `expo-application` (semver + tuỳ chọn mã build) với `min_semver_android` / `min_semver_ios` / `min_android_version_code` / `min_ios_build_number`.
+- Nếu máy cũ hơn ngưỡng → màn chặn + nút mở Play/App Store (URL trong bảng).
+- Sau mỗi lần phát hành build store mới: tăng `version` trong `app.json` + UPDATE dòng policy (vd. `min_semver_android = '1.0.1'`) và/hoặc tăng `min_android_version_code` / `min_ios_build_number`.
+- Dev: `EXPO_PUBLIC_SKIP_FORCE_NATIVE_UPDATE=1` trong `.env` để bỏ chặn khi test bản release local.

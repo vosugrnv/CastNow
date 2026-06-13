@@ -24,7 +24,9 @@ npm run ios
 npm run web
 ```
 
-Trên **macOS**, `npm run android` tự dùng JDK của Android Studio (hoặc JDK từ `/usr/libexec/java_home`) để Gradle không báo *Unable to locate a Java Runtime*. Nếu vẫn lỗi, chạy trực tiếp: `bash scripts/run-android-with-studio-jdk.sh`.
+Trên **macOS**, `npm run android` tự dùng JDK của Android Studio (hoặc JDK từ `/usr/libexec/java_home`) để Gradle không báo *Unable to locate a Java Runtime*, và **nếu chưa có máy/emulator** sẽ thử bật **AVD đầu tiên** trong SDK (tránh lỗi *No Android connected device found*). Nếu vẫn lỗi, chạy trực tiếp: `bash scripts/run-android-with-studio-jdk.sh`.
+
+**Không nên** gõ thẳng `npx expo run:android` trên Mac khi chưa bật emulator — hãy dùng **`npm run android`** để script lo JDK/SDK + emulator.
 
 ### Development build (Mapbox, push, v.v.)
 
@@ -46,13 +48,7 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"
 
 Nếu Gradle báo **`SDK location not found`**: cài **Android SDK** trong Android Studio (SDK Manager), hoặc đặt `ANDROID_HOME` trỏ tới thư mục có thư mục con `platforms/`.
 
-Nếu Metro báo **`No development build (com.castnow) for this project is installed`**: mở **Android Emulator** (hoặc cắm máy, bật USB debugging) → trong thư mục project chạy:
-
-```bash
-npm run android
-```
-
-Đợi build Gradle xong, app CastNow cài xong rồi mới dùng **`a`** trong terminal Metro (hoặc mở app CastNow trên máy — nó tự nối `http://…:8081`).
+Nếu Metro báo **`No development build (com.castnow) for this project is installed`**: trong thư mục project chạy **`npm run android`** (script sẽ tự mở AVD nếu chưa có thiết bị — cần đã tạo ít nhất một Virtual Device trong Android Studio). Hoặc mở sẵn **Android Emulator** / cắm máy (USB debugging) rồi chạy lại.
 
 **Hai terminal:** một chạy `npm run start:devclient`, một chạy `npm run android` lần đầu; sau đó chỉ cần Metro + `a`.
 

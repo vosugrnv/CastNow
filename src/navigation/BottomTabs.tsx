@@ -63,7 +63,6 @@ export default function BottomTabs({
     const focusedRoute = getFocusedRouteNameFromRoute(route) ?? "AccountMain";
     const shouldHideTabBar =
       focusedRoute === "Help" ||
-      focusedRoute === "WorkerApp" ||
       focusedRoute === "MemberInfo" ||
       focusedRoute === "CPointsHistory" ||
       focusedRoute === "CPointsHowTo" ||
@@ -99,7 +98,14 @@ export default function BottomTabs({
       <Tab.Screen name="Home" options={homeTabOptions}>
         {() => <HomeStack onOpenLogin={onOpenHomeLogin} />}
       </Tab.Screen>
-      <Tab.Screen name="Activity" component={ActivityTabScreen} />
+      <Tab.Screen
+        name="Activity"
+        component={ActivityTabScreen}
+        options={{
+          /** Rời tab → về root stack casting (bổ sung khi scene Activity vẫn giữ state). */
+          popToTopOnBlur: true,
+        }}
+      />
       <Tab.Screen name="Assistant">
         {({ navigation }) => (
           <AIAssistantScreen

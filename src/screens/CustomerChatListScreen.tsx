@@ -45,7 +45,7 @@ type ConversationItem = {
 export default function CustomerChatListScreen({ route, navigation, onBack, onOpenRoom }: Props) {
   const { t } = useLocale();
   const insets = useSafeAreaInsets();
-  const { mode } = useAppMode();
+  const { mode, isWorkerEnabled } = useAppMode();
   const { user } = useUser();
   const { jobs, bids, messages, refreshMarketplaceRemote } = useMarketplace();
   const { readAtIsoByKey, readMapReady } = useCustomerChatRead();
@@ -79,7 +79,7 @@ export default function CustomerChatListScreen({ route, navigation, onBack, onOp
   const formatWorkerRel = useCallback((at: number) => formatWorkerChatRelativeShort(at, t), [t]);
 
   useLayoutEffect(() => {
-    if (mode !== "worker") return;
+    if (mode !== "worker" && !isWorkerEnabled) return;
     const openPk = route.params?.openPairKey?.trim();
     const jobId = route.params?.jobId?.trim();
     const custId = route.params?.customerId?.trim();
@@ -94,6 +94,7 @@ export default function CustomerChatListScreen({ route, navigation, onBack, onOp
     navigation.setParams({ openPairKey: undefined, jobId: undefined, customerId: undefined });
   }, [
     mode,
+    isWorkerEnabled,
     route.params?.openPairKey,
     route.params?.jobId,
     route.params?.customerId,
@@ -198,7 +199,22 @@ export default function CustomerChatListScreen({ route, navigation, onBack, onOp
     [conversations],
   );
 
-  const inboxRows: WorkerChatRow[] = mode === "worker" ? workerRows : customerRowsAsWorkerShape;
+  const inboxRows: WorkerChatRow[] = useMemo(() => {
+    if (!isWorkerEnabled) {
+      return mode === "worker" ? workerRows : customerRowsAsWorkerShape;
+    }
+    const byKey = new Map<string, WorkerChatRow>();
+    for (const row of workerRows) {
+      byKey.set(row.pairKey, row);
+    }
+    for (const row of customerRowsAsWorkerShape) {
+      const prev = byKey.get(row.pairKey);
+      if (!prev || row.lastAt > prev.lastAt) {
+        byKey.set(row.pairKey, row);
+      }
+    }
+    return Array.from(byKey.values()).sort((a, b) => b.lastAt - a.lastAt);
+  }, [isWorkerEnabled, mode, workerRows, customerRowsAsWorkerShape]);
 
   const onInboxRowPress = useCallback(
     (pairKey: string) => {

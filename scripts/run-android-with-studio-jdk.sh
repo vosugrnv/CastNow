@@ -46,6 +46,79 @@ fi
 export ANDROID_HOME="$SDK_DIR"
 export ANDROID_SDK_ROOT="$SDK_DIR"
 
+ADB="${ANDROID_HOME}/platform-tools/adb"
+EMULATOR_BIN="${ANDROID_HOME}/emulator/emulator"
+
+adb_device_count() {
+  if [[ ! -x "$ADB" ]]; then
+    echo 0
+    return
+  fi
+  "$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device" { c++ } END { print c+0 }'
+}
+
+# Không có thiết bị / emulator → thử bật AVD đầu tiên (tránh lỗi Expo: "No Android connected device found").
+ensure_android_ready() {
+  if [[ ! -x "$ADB" ]]; then
+    return 0
+  fi
+  local count
+  count="$(adb_device_count)"
+  if [[ "${count}" -gt 0 ]]; then
+    echo "[CastNow] Android: đã có thiết bị/emulator (${count})."
+    return 0
+  fi
+  if [[ ! -x "$EMULATOR_BIN" ]]; then
+    echo "[CastNow] Không có thiết bị Android và không tìm thấy \$ANDROID_HOME/emulator/emulator."
+    echo "  • Mở Android Studio → Device Manager → tạo Virtual Device, rồi Start, hoặc"
+    echo "  • Cắm điện thoại, bật USB debugging."
+    exit 1
+  fi
+  local first_avd
+  first_avd="$("$EMULATOR_BIN" -list-avds 2>/dev/null | head -1 | tr -d '\r')"
+  if [[ -z "$first_avd" ]]; then
+    echo "[CastNow] Chưa có AVD (Android Virtual Device)."
+    echo "  Mở Android Studio → More Actions → Virtual Device Manager → Create Device."
+    exit 1
+  fi
+  echo "[CastNow] Đang khởi động emulator: ${first_avd}"
+  nohup "$EMULATOR_BIN" -avd "$first_avd" -netdelay none -netspeed full </dev/null >/dev/null 2>&1 &
+  echo "[CastNow] Chờ adb (tối đa ~120s)…"
+  local waited=0
+  while [[ "$waited" -lt 120 ]]; do
+    count="$(adb_device_count)"
+    if [[ "${count}" -gt 0 ]]; then
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [[ "${count:-0}" -eq 0 ]]; then
+    echo "[CastNow] Emulator không lên kịp hoặc adb không thấy máy. Kiểm tra Android Studio / SDK."
+    exit 1
+  fi
+  local first_serial
+  first_serial="$("$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device"{print $1; exit}')"
+  waited=0
+  while [[ "$waited" -lt 180 ]]; do
+    local booted
+    if [[ -n "$first_serial" ]]; then
+      booted="$("$ADB" -s "$first_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+    else
+      booted="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+    fi
+    if [[ "$booted" == "1" ]]; then
+      echo "[CastNow] Emulator đã boot xong."
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo "[CastNow] Cảnh báo: boot chậm — vẫn thử chạy Gradle/Expo."
+}
+
+ensure_android_ready
+
 LOCAL_PROPS="${ROOT}/android/local.properties"
 if [[ -f "${ROOT}/android/build.gradle" ]] && [[ ! -f "$LOCAL_PROPS" ]]; then
   # Gradle đọc sdk.dir ổn định hơn khi môi trường không truyền xuống mọi tiến trình con.

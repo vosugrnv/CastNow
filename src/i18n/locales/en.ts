@@ -29,6 +29,13 @@ const enBase = {
   boot: {
     loading: "Starting CastNow...",
   },
+  forceUpdate: {
+    title: "Update required",
+    body: "Your CastNow app version is no longer supported. Please update from the store to continue.",
+    hint: "After updating, open CastNow again.",
+    ctaPlay: "Open Google Play",
+    ctaAppStore: "Open App Store",
+  },
   onboarding: {
     skip: "Skip",
     next: "Next",
@@ -255,6 +262,19 @@ const enBase = {
     pointsZero: "0 cPoints",
     categories: "Categories",
     viewAll: "See all",
+    shiftRegistrationTitle: "Register work shifts",
+    shiftRegistrationSubtitle:
+      "Pick weekdays and shifts (morning, afternoon, evening, night) so CastNow can match casting jobs to your availability.",
+    shiftRegistrationCta: "Open schedule & shifts",
+    shiftRegistrationOpenLabel: "Details",
+    shiftPreviewIntro: "Your weekly shifts — tap below to edit (same as Work schedule).",
+    shiftPreviewEmpty: "No work days or shifts enabled yet. Open schedule to set up.",
+    shiftPreviewTapHint: "Tap to open schedule & shifts",
+    shiftAbbrMorning: "M",
+    shiftAbbrAfternoon: "A",
+    shiftAbbrEvening: "E",
+    shiftAbbrNight: "N",
+    shiftFullScheduleLink: "Full schedule & upcoming jobs",
     rewardsSection: "cPoints & rewards",
     promoCta: "Sign up now",
     cPointsBadge: "cPoints",
@@ -274,19 +294,19 @@ const enBase = {
     ],
     rewards: [
       {
-        partner: "Food partner",
-        title: "₫30,000 voucher",
-        subtitle: "Drinks & dining offers",
-      },
-      {
-        partner: "Restaurant partner",
-        title: "₫25,000 voucher",
-        subtitle: "Direct discount on your bill",
-      },
-      {
-        partner: "Fast food",
+        partner: "Mobile top-up",
         title: "₫50,000 voucher",
-        subtitle: "Weekend family combo",
+        subtitle: "Perks on Mobifone, Viettel, Vinaphone & more",
+      },
+      {
+        partner: "Highlands Coffee",
+        title: "20% off drinks",
+        subtitle: "Applies to the full drink menu in-store",
+      },
+      {
+        partner: "Partner restaurants",
+        title: "20% off the bill",
+        subtitle: "Valid at participating dine-in venues",
       },
     ],
     services: {

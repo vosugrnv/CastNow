@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Deploy Edge Function payos-confirm lên Supabase CastNow.
-# Cần: supabase CLI đã login đúng tài khoản sở hữu project haqjormtknleryjztksd
+# Cần: supabase CLI đã login đúng tài khoản sở hữu project lknqendwggzqcoiyygdb
 #       hoặc biến SUPABASE_ACCESS_TOKEN (Dashboard → Account → Access Tokens).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-PROJECT_REF="${SUPABASE_PROJECT_REF:-haqjormtknleryjztksd}"
+PROJECT_REF="${SUPABASE_PROJECT_REF:-lknqendwggzqcoiyygdb}"
 FN="payos-confirm"
 
 load_env() {
@@ -46,7 +46,7 @@ if [[ -z "${SUPABASE_ACCESS_TOKEN:-}" ]]; then
   echo "Cảnh báo: chưa set SUPABASE_ACCESS_TOKEN — dùng session supabase login."
 fi
 
-DEPLOY_ARGS=(functions deploy "$FN" --project-ref "$PROJECT_REF" --no-verify-jwt)
+DEPLOY_ARGS=(functions deploy "$FN" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api)
 
 echo "==> Deploy function..."
 if ! "${SUPABASE[@]}" "${DEPLOY_ARGS[@]}"; then

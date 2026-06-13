@@ -54,3 +54,6 @@ app-example
 
 # Admin dashboard — separate Git repo (clone/push riêng)
 admin-panel/
+
+# Supabase CLI local metadata (có thể chứa pooler URL / thông tin link project)
+supabase/.temp/

@@ -23,8 +23,6 @@ import PartnerPublicProfileScreen from "../screens/PartnerPublicProfileScreen";
 import PromotionsScreen from "../screens/PromotionsScreen";
 import LanguageSelectScreen from "../screens/LanguageSelectScreen";
 import SettingsScreen from "../screens/SettingsScreen";
-import WorkerAppScreen from "../screens/WorkerAppScreen";
-
 import type { AccountStackParamList } from "./accountStackTypes";
 
 export type { AccountStackParamList };
@@ -45,7 +43,6 @@ export default function AccountStack({ onOpenLogin, onOpenRegister }: AccountSta
             onOpenLogin={onOpenLogin}
             onOpenRegister={onOpenRegister}
             onOpenHelp={() => navigation.navigate("Help")}
-            onOpenWorkerApp={() => navigation.navigate("WorkerApp")}
             onOpenMemberInfo={() => navigation.navigate("MemberInfo", { entrySource: "account" })}
             onRegisterPartner={() => navigation.navigate("PartnerRegister")}
             onOpenPartnerApplicationsAdmin={() => navigation.navigate("PartnerApplicationsAdmin")}
@@ -72,7 +69,6 @@ export default function AccountStack({ onOpenLogin, onOpenRegister }: AccountSta
       />
       <Stack.Screen name="CPointsHistory" component={CPointsHistoryScreen} />
       <Stack.Screen name="CPointsHowTo" component={CPointsHowToScreen} />
-      <Stack.Screen name="WorkerApp" component={WorkerAppScreen} />
       <Stack.Screen name="PersonalProfile" component={PersonalProfileScreen} />
       <Stack.Screen name="PartnerJobProfile" component={WorkerJobProfileScreen} />
       <Stack.Screen name="PartnerSchedule" component={WorkerScheduleScreen} />

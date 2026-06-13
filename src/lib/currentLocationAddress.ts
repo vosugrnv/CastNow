@@ -37,11 +37,6 @@ export async function reverseGeocodeToSingleLine(
 }
 
 async function resolveCoords(): Promise<{ latitude: number; longitude: number } | null> {
-  const lastKnown = await Location.getLastKnownPositionAsync({
-    maxAge: 15 * 60 * 1000,
-    requiredAccuracy: 2000,
-  });
-
   const currentPromise = Location.getCurrentPositionAsync({
     accuracy: Location.Accuracy.High,
     mayShowUserSettingsDialog: true,
@@ -58,6 +53,11 @@ async function resolveCoords(): Promise<{ latitude: number; longitude: number } 
     return { latitude: position.coords.latitude, longitude: position.coords.longitude };
   } catch {
     if (timeoutId) clearTimeout(timeoutId);
+    /** Chỉ dùng last-known khi còn tươi đối mới — tránh ghim nhầm vài km / vài giờ trước. */
+    const lastKnown = await Location.getLastKnownPositionAsync({
+      maxAge: 90_000,
+      requiredAccuracy: 800,
+    });
     if (lastKnown?.coords) {
       return { latitude: lastKnown.coords.latitude, longitude: lastKnown.coords.longitude };
     }

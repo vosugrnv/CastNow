@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { startTransition, useCallback, useMemo, useReducer, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
@@ -24,6 +23,7 @@ import {
   workerRadius,
   workerShadowSoft,
 } from "../../theme/workerTheme";
+import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../../components/ImeSafeTextInput";
 
 type Channel = {
   id: string;
@@ -42,8 +42,9 @@ export default function WorkerSupportScreen() {
   const { t, locale } = useLocale();
   const { user } = useUser();
   const scrollRef = useRef<ScrollView>(null);
+  const issueRef = useRef<ImeSafeTextInputHandle>(null);
+  const [, bumpIssueUi] = useReducer((x: number) => x + 1, 0);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [issue, setIssue] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const scrollToIssueForm = useCallback(() => {
@@ -158,7 +159,7 @@ export default function WorkerSupportScreen() {
   );
 
   const submit = async () => {
-    const text = issue.trim();
+    const text = (issueRef.current?.getValue() ?? "").trim();
     if (text.length < 10) {
       Alert.alert(t("worker.support.title"), t("worker.support.alertIssueShort"));
       return;
@@ -179,7 +180,8 @@ export default function WorkerSupportScreen() {
         appLocale: locale,
       });
       const ref = ticketId.replace(/-/g, "").slice(0, 10).toUpperCase();
-      setIssue("");
+      issueRef.current?.setNativeValue("");
+      startTransition(() => bumpIssueUi());
       Alert.alert(t("worker.support.alertSentTitle"), t("worker.support.alertSentBody", { ref }));
     } catch (e) {
       const raw = formatErrorMessage(e).toLowerCase();
@@ -259,9 +261,9 @@ export default function WorkerSupportScreen() {
 
         <Text style={styles.sectionTitle}>{t("worker.support.sectionIssue")}</Text>
         <View style={[styles.formCard, workerShadowSoft]}>
-          <TextInput
-            value={issue}
-            onChangeText={setIssue}
+          <ImeSafeTextInput
+            ref={issueRef}
+            initialValue=""
             placeholder={t("worker.support.issuePlaceholder")}
             placeholderTextColor={C.textSubtle}
             multiline

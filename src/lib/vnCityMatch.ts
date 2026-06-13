@@ -1,5 +1,6 @@
 /**
  * Chuẩn hóa so khớp tên thành phố VN (địa chỉ / profile / DB) để đối tác thấy đúng tin casting.
+ * Server: `fn_castnow_derive_marketplace_job_city` (migration 048) mirror `deriveMarketplaceJobCity` trước fan-out push.
  */
 
 export type VnMetroKey = "hcm" | "hanoi" | "danang";
@@ -54,4 +55,44 @@ export function vnCitiesEquivalent(a: string, b: string): boolean {
 export function vnMetroCenterFromCityLabel(city: string): { lat: number; lng: number } | undefined {
   const k = vnMetroKeyFromCityLabel(city);
   return k ? METRO_CENTER[k] : undefined;
+}
+
+/** Phần địa chỉ chỉ là quốc gia — không dùng làm `marketplace_job_posts.city` (trigger 044 không khớp đối tác). */
+function isCountryOnlySegment(s: string): boolean {
+  const f = foldVnCityLabel(s);
+  if (!f) return false;
+  return f === "vietnam" || f === "vn";
+}
+
+/**
+ * Chuỗi lưu cột `city` khi đăng tin — phải khớp logic fan-out SQL (`fn_castnow_vn_cities_equivalent`).
+ * Trước đây lấy nguyên segment sau dấu phẩy cuối → hay ra "Việt Nam" → không ai nhận push.
+ */
+export function deriveMarketplaceJobCity(addressDetail: string, addressLabel = ""): string {
+  const detail = (addressDetail ?? "").trim();
+  const label = (addressLabel ?? "").trim();
+  const combined = [label, detail].filter(Boolean).join(", ");
+
+  const metro = vnMetroKeyFromCityLabel(combined);
+  if (metro === "hanoi") return "Hà Nội";
+  if (metro === "hcm") return "TP.HCM";
+  if (metro === "danang") return "Đà Nẵng";
+
+  const takeLastMeaningful = (raw: string): string | null => {
+    const chunks = raw.split(",").map((c) => c.trim()).filter(Boolean);
+    for (let i = chunks.length - 1; i >= 0; i--) {
+      const c = chunks[i];
+      if (!c || isCountryOnlySegment(c)) continue;
+      return c;
+    }
+    return null;
+  };
+
+  const fromDetail = takeLastMeaningful(detail);
+  if (fromDetail) return fromDetail;
+  const fromLabel = takeLastMeaningful(label);
+  if (fromLabel) return fromLabel;
+
+  const fallback = detail.split(",").map((c) => c.trim()).filter(Boolean).pop();
+  return fallback || "TP.HCM";
 }

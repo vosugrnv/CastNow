@@ -11,9 +11,8 @@ import {
 import { useLocale } from "../contexts/LocaleContext";
 import { openLocationInExternalMaps } from "../lib/openExternalMap";
 import { tryRequireRnMapboxMaps } from "../lib/rnmapboxMapsModule";
+import { getMapboxAccessToken } from "../lib/mapboxAccessToken";
 import type { LocationMapPreviewProps } from "./LocationMapPreview.types";
-
-const MAPBOX_TOKEN = (process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN ?? "").trim();
 
 type NativeMapboxUi = "no_token" | "loading" | "ready" | "error";
 
@@ -57,11 +56,12 @@ export function LocationMapPreview({ latitude, longitude, height = 180 }: Locati
 function NativeMapboxPreview(props: { lat: number; lng: number; label: string; height: number }) {
   const { t } = useLocale();
   const { lat, lng, label, height } = props;
-  const [ui, setUi] = useState<NativeMapboxUi>(() => (MAPBOX_TOKEN ? "loading" : "no_token"));
+  const [ui, setUi] = useState<NativeMapboxUi>(() => (getMapboxAccessToken() ? "loading" : "no_token"));
   const mapboxModRef = useRef<typeof import("@rnmapbox/maps") | null>(null);
 
   useEffect(() => {
-    if (!MAPBOX_TOKEN) return;
+    const token = getMapboxAccessToken();
+    if (!token) return;
     let cancelled = false;
     const mod = tryRequireRnMapboxMaps();
     if (!mod) {
@@ -69,7 +69,7 @@ function NativeMapboxPreview(props: { lat: number; lng: number; label: string; h
       return;
     }
     mod.default
-      .setAccessToken(MAPBOX_TOKEN)
+      .setAccessToken(token)
       .then(() => {
         if (!cancelled) {
           mapboxModRef.current = mod;

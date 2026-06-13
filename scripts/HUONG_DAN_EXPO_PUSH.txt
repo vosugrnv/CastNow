@@ -34,6 +34,14 @@ CastNow — Push notification (Expo Push API)
 
 Backend (Supabase)
 -----------
+0) **Tin casting mới → push đối tác:** migration `044_marketplace_new_job_fanout_notify.sql`. **Chào giá mới → push khách:** migration `045_marketplace_new_bid_notify_customer.sql`. Cả hai đều ghi `app_notifications` có `target_user_id` → webhook `expo-push-notify` mới gửi được Expo Push.
+
+0b) **Trình duyệt / webhook trả `NOT_FOUND` cho URL `.../functions/v1/expo-push-notify`:** function **chưa được deploy** lên project đó. Chạy `npm run deploy:expo-push-notify` đến khi thành công; Dashboard → Edge Functions phải thấy tên `expo-push-notify`. (GET trên trình duyệt có thể báo 401 sau khi đã deploy — bình thường vì endpoint cần POST + secret.)
+
+0c) **Safari / trình duyệt báo `{"error":"requested path is invalid"}`:** thường do URL **thiếu hoặc sai path** — ví dụ chỉ mở `https://<ref>.supabase.co/` (root), thiếu `https://`, sai `.../function/...` (thiếu **s**), thiếu `/v1/`, hoặc tên function sai. URL đúng từng ký tự:
+      `https://<PROJECT_REF>.supabase.co/functions/v1/expo-push-notify`
+      Cách kiểm tra hợp lệ: dùng `npm run test:expo-push-notify -- <uuid>` hoặc nút **Test** trên Dashboard Edge Function (POST + body), không dựa vào mở URL tùy ý trên trình duyệt.
+
 A) Tạo secret webhook (cùng giá trị sẽ gửi trong header HTTP của Webhook):
 
    Trong .env (local, không commit nếu repo public):
@@ -41,7 +49,7 @@ A) Tạo secret webhook (cùng giá trị sẽ gửi trong header HTTP của Web
 
    Deploy function + secret:
      bash scripts/deploy-expo-push-notify.sh
-     (hoặc: npm run deploy:expo-push-notify — luôn chạy trong thư mục gốc repo CastNow)
+     (hoặc: npm run deploy:expo-push-notify — luôn chạy trong thư mục gốc repo CastNow; script dùng `--use-api` nên **không cần Docker** khi deploy lên cloud.)
 
    Nếu gặp 403 "necessary privileges": đăng nhập CLI đúng tài khoản sở hữu project, hoặc dùng token:
      npm run supabase:logout
@@ -57,7 +65,7 @@ A) Tạo secret webhook (cùng giá trị sẽ gửi trong header HTTP của Web
 B) Tạo Database Webhook + header bảo mật (làm trên Supabase Dashboard)
 
    Trước khi tạo webhook: đã deploy function và secret (bước A). Project ref của bạn nằm trong
-   EXPO_PUBLIC_SUPABASE_URL (phần trước .supabase.co), ví dụ: haqjormtknleryjztksd
+   EXPO_PUBLIC_SUPABASE_URL (phần trước .supabase.co), ví dụ: lknqendwggzqcoiyygdb
 
    B1) Mở project CastNow trên https://supabase.com/dashboard
 
@@ -81,7 +89,11 @@ B) Tạo Database Webhook + header bảo mật (làm trên Supabase Dashboard)
 
    B7) URL (Request URL / Endpoint):
        https://<PROJECT_REF>.supabase.co/functions/v1/expo-push-notify
-       Thay <PROJECT_REF> bằng ref thật (vd. haqjormtknleryjztksd).
+       Thay <PROJECT_REF> bằng ref thật (vd. lknqendwggzqcoiyygdb).
+
+       **Rất dễ nhầm:** ký tự đầu ref là chữ **L thường** (`l`), không phải chữ **i** (`i`).
+       Sai `https://iknqendwggzqcoiyygdb...` → webhook không trúng project → không có push / lỗi lạ.
+       Nên copy ref từ Dashboard → Settings → General (Reference ID) hoặc từ `EXPO_PUBLIC_SUPABASE_URL` trong `.env`, đừng gõ tay.
 
    B8) Method: POST (mặc định thường đã là POST).
 
@@ -152,8 +164,11 @@ D4) Gửi thử push (chọn một cách)
       Sau vài giây xem điện thoại có notification; xem Edge Function Logs nếu không có.
 
 D5) Nếu không thấy push
-    - Logs Edge Function `expo-push-notify`: 401 → secret header sai; 502 → Expo từ chối body/token.
+    - Logs Edge Function `expo-push-notify`: 401 → secret header sai; 502 + `expo_push_ticket` → Expo từ chối (đọc `detail.message` / FCM); 502 + `expo_push_http` → lỗi HTTP tới Expo.
     - **Android:** JSON `expo.data.status: error` + *FCM server key* / `InvalidCredentials` → chưa upload **FCM V1 Service Account** lên EAS (mục 5), không phải lỗi Supabase anon key.
     - **iPhone:** lỗi credentials / APNs / `DeviceNotRegistered` (token hết hạn sau cài lại app) → xem mục **6** (APNs `.p8` + Key ID + Team ID trên EAS; App ID `com.castnow` bật Push; build IPA sau khi thêm capability nếu cần).
     - profiles.push_token null → app chưa đăng ký token (máy ảo / Expo Go Android / iOS Simulator / chưa cấp quyền).
+    - **Sai định dạng token:** chỉ được `ExponentPushToken[...]` **một** cặp `[]`. Nếu trong DB là `ExponentPushToken[[...]]` (hai cặp) thì máy thường không nhận — sửa tay trong Table Editor hoặc deploy Edge mới (có chuẩn hóa token).
     - Webhook không chạy → kiểm tra webhook enabled, URL, method POST.
+    - **city tin = «Việt Nam» (chỉ cấp quốc gia):** trigger 044 không khớp `service_areas` / `partner_casting_area` theo Hà Nội·TP.HCM → không có `target_user_id` → không push. App đã dùng `deriveMarketplaceJobCity` (bỏ segment quốc gia, nhận metro từ địa chỉ). Tin cũ trong DB có thể sửa tay cột `city` hoặc đăng tin mới sau khi cập nhật app.
+    - **Chạy migration 048** trên Supabase: BEFORE INSERT/UPDATE gán `marketplace_job_posts.city` = `fn_castnow_derive_marketplace_job_city` (cùng logic app) + hàm khớp vùng đối tác đồng bộ — RPC/insert tay cũng có city chuẩn trước fan-out.

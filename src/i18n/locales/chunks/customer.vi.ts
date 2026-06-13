@@ -126,7 +126,7 @@ export const customerVi = {
       emptyList:
         "Chưa có tin casting phù hợp khu vực. Thử đổi «Thành phố làm việc» trong hồ sơ hoặc mở tab Đơn hàng trong phần quản lý đơn casting.",
       switchModeHint:
-        "Bạn đang xem giao diện khách. Bật chế độ đối tác (biểu tượng trên Trang chủ) rồi mở lại Hoạt động để chào giá casting.",
+        "Bạn là đối tác CastNow: mở tab Đơn casting (thanh dưới) để xem tin và chào giá — không cần đổi chế độ trên Trang chủ.",
       emptyNoCastings: "Bạn chưa đăng tin casting. Vào Trang chủ để đăng tin và nhận chào giá từ mẫu.",
       closedToOthers: "Đơn đã chốt mẫu khác — không thể chào giá thêm.",
       alertLogin: "Cần đăng nhập để chào giá.",
@@ -153,6 +153,9 @@ export const customerVi = {
     noAddressTitle: "Chưa có địa chỉ",
     noAddressBody: "Thêm địa chỉ mới hoặc chọn «Dùng vị trí hiện tại» bên dưới.",
     useCurrentLocation: "Dùng vị trí hiện tại",
+    locationSimulatorTitle: "Đang chạy trên máy ảo",
+    locationSimulatorBody:
+      "Simulator / emulator thường trả về vị trí giả (ví dụ San Francisco), không phải chỗ bạn đứng thật. Trên iOS Simulator: Features → Location → Custom… để nhập tọa độ Việt Nam, hoặc thử trên điện thoại thật.",
     mapPreviewTitle: "Vị trí trên bản đồ",
     mapOpenExternal: "Mở trong Maps",
     mapLoading: "Đang tải bản đồ…",
@@ -197,6 +200,9 @@ export const customerVi = {
       addressSearchHint: "Gõ ít nhất 3 ký tự — chọn một dòng gợi ý (Mapbox, ưu tiên Việt Nam).",
       addressSearchNoTokenHint:
         "Thêm EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN vào .env để có gợi ý địa chỉ khi gõ.",
+      geocodeFailTitle: "Không tìm thấy vị trí trên bản đồ",
+      geocodeFailBody:
+        "Hãy chọn một dòng trong danh sách gợi ý hoặc gõ địa chỉ đầy đủ hơn (số nhà, đường, phường).",
       saveEdited: "Lưu",
       deleteThisAddress: "Xoá địa chỉ này",
       editA11y: "Chỉnh sửa địa chỉ",
@@ -366,6 +372,12 @@ export const customerVi = {
       walletBalanceTitleCredit: "Ví CastNow: cộng tiền",
       walletBalanceTitleDebit: "Ví CastNow: trừ tiền",
       walletBalanceBody: "{{sign}}{{amount}} · Số dư còn {{balance}}",
+      cpointsEarnTitle: "Bạn được cộng cPoints",
+      cpointsEarnBody:
+        "+{{points}} cPoints (đơn {{code}}). Số dư cPoints hiện tại: {{balance}}.",
+      cpointsRedeemTitle: "Đổi cPoints",
+      cpointsRedeemBody:
+        "−{{points}} cPoints. Số dư cPoints hiện tại: {{balance}}.",
     },
   },
   assistant: {
@@ -579,9 +591,6 @@ export const customerVi = {
     blockedTitle: "Đối tác đã chặn",
     memberInfoTitle: "Thông tin thành viên",
     personalProfileTitle: "Hồ sơ cá nhân",
-    workerAppTitle: "Quản lý đơn casting",
-    workerAppSub: "Mở màn hình chào giá, chat và ví cho đối tác (mẫu ảnh / nhiếp ảnh gia).",
-    openWorkerApp: "Mở quản lý đơn",
     photoPermTitle: "Cần quyền ảnh",
     photoPermMsg: "Cho phép truy cập ảnh trong Cài đặt thiết bị.",
     vipMember: "Hội viên VIP",

@@ -22,9 +22,8 @@ import { requestCastNowForegroundLocation } from "../lib/castnowLocationPermissi
 import { reverseGeocodeToSingleLine } from "../lib/currentLocationAddress";
 import { openLocationInExternalMaps } from "../lib/openExternalMap";
 import { tryRequireRnMapboxMaps } from "../lib/rnmapboxMapsModule";
+import { getMapboxAccessToken } from "../lib/mapboxAccessToken";
 import { bookingTheme } from "../theme/bookingTheme";
-
-const MAPBOX_TOKEN = (process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN ?? "").trim();
 
 /** TP.HCM — mặc định khi chưa có GPS. */
 const DEFAULT_LAT = 10.7769;
@@ -55,7 +54,7 @@ export const AddressPinMapPicker = forwardRef<AddressPinMapPickerHandle, Address
   ) {
     const { t } = useLocale();
     const [ui, setUi] = useState<MapUi>(() => {
-      if (Platform.OS === "web" || !MAPBOX_TOKEN) return "no_token";
+      if (Platform.OS === "web" || !getMapboxAccessToken()) return "no_token";
       return "loading";
     });
     const reverseSuggestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,7 +103,8 @@ export const AddressPinMapPicker = forwardRef<AddressPinMapPickerHandle, Address
     }, []);
 
     useEffect(() => {
-      if (!MAPBOX_TOKEN || Platform.OS === "web") return;
+      const token = getMapboxAccessToken();
+      if (!token || Platform.OS === "web") return;
       let cancelled = false;
       const mod = tryRequireRnMapboxMaps();
       if (!mod) {
@@ -112,7 +112,7 @@ export const AddressPinMapPicker = forwardRef<AddressPinMapPickerHandle, Address
         return;
       }
       mod.default
-        .setAccessToken(MAPBOX_TOKEN)
+        .setAccessToken(token)
         .then(() => {
           if (!cancelled) {
             mapboxModRef.current = mod;
@@ -213,7 +213,7 @@ export const AddressPinMapPicker = forwardRef<AddressPinMapPickerHandle, Address
 
     if (ui === "no_token" || ui === "error") {
       const pin = fallbackPin ?? bootCenter;
-      const fallbackHint = !MAPBOX_TOKEN
+      const fallbackHint = !getMapboxAccessToken()
         ? t("booking.address.mapNoTokenHint")
         : ui === "error"
           ? t("booking.address.mapInitErrorHint")

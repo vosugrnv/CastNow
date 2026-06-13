@@ -43,6 +43,16 @@ Chạy lần lượt theo số trong tên file:
   038_marketplace_customer_cancel_selection_wait.sql — cột partner_fee_waiting_since; khách huỷ chốt sau 15 phút khi chờ ví/phí
   039_payos_wallet_tx_note_order_code.sql — ghi chú giao dịch ví nạp PayOS kèm mã đơn (đối chiếu nội dung thanh toán)
   040_wallet_balance_app_notifications.sql — thông báo khi biến động số dư ví; realtime INSERT app_notifications
+  041_app_native_version_policy.sql — ngưỡng phiên bản native tối thiểu + URL store (bắt buộc cập nhật khi cũ)
+  042_app_sign_phone_return_full_profile.sql — đăng nhập/đăng ký phone: trả đủ cột như app_get_user_profile (trạng thái đơn partner approved hiện ngay trên app)
+  043_manual_partner_approve_sync_worker.sql — sửa tay approve trên Table Editor: tự sync profiles.role + worker_profiles (giống app_review_partner_application)
+  044_marketplace_new_job_fanout_notify.sql — trigger sau INSERT tin casting: app_notifications + target_user_id (push Expo qua webhook; fix custom phone auth = anon không đọc worker_profiles)
+  045_marketplace_new_bid_notify_customer.sql — trigger sau INSERT chào giá: app_notifications cho khách (push «chào giá mới» qua webhook)
+  046_marketplace_fanout_notify_relax_region_match.sql — nới fn_castnow_worker_region_matches_job: cùng metro + service_areas vẫn nhận push khi tin không ghi tên phường (fix 0 đối tác)
+  047_marketplace_fanout_job_region_text_match.sql — fan-out: so khớp metro/service_areas theo city+detail+label (fix city chỉ «Việt Nam» / địa chỉ dài); thiếu provinceName trong casting prefs không làm v_same_metro = false
+  048_marketplace_job_city_server_derive_and_region.sql — BEFORE INSERT/UPDATE: city = fn_castnow_derive_marketplace_job_city (mirror app); giữ fn_castnow_worker_region_matches_job — luồng RPC/app/SQL thống nhất, push new_job đủ target_user_id
+  049_app_profile_avatars_for_marketplace.sql — RPC anon: avatar_url cho chủ tin / đối tác đã chào giá (fix thẻ chào giá không có ảnh khi custom phone auth)
+  050_marketplace_worker_job_notifications.sql — thông báo đối tác: đã gửi chào giá, khách chốt báo giá, đơn assigned/completed (INSERT app_notifications)
 
 Sau migration 021 — deploy Edge (máy dev):
   npm run deploy:translate-content
@@ -66,9 +76,10 @@ Chạy lần lượt:
   013_ensure_phone_auth_rpc.sql
   014_ensure_handle_new_user_trigger.sql
 
-Sau đó trong SQL Editor:
-  notify pgrst, 'reload schema';
+Sau đó trong SQL Editor (tab SQL, không phải terminal macOS):
+  NOTIFY pgrst, 'reload schema';
   hoặc chạy toàn bộ: 015_postgrest_reload_schema.sql
+  hoặc trên máy (đã supabase login + link): npm run supabase:reload-pgrst
 
 === CLI (tuỳ chọn) ===
   supabase login

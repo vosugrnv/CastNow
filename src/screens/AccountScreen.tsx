@@ -73,7 +73,6 @@ type AccountScreenProps = {
   onOpenLogin: () => void;
   onOpenRegister: () => void;
   onOpenHelp?: () => void;
-  onOpenWorkerApp?: () => void;
   onOpenMemberInfo?: () => void;
   /** Khi user chưa là đối tác và chọn «Quản lý đơn casting» — mở luồng đăng ký */
   onRegisterPartner?: () => void;
@@ -205,7 +204,6 @@ export default function AccountScreen({
   onOpenLogin,
   onOpenRegister,
   onOpenHelp,
-  onOpenWorkerApp,
   onOpenMemberInfo,
   onRegisterPartner,
   onOpenPartnerApplicationsAdmin,
@@ -290,7 +288,9 @@ export default function AccountScreen({
   const onPartnerManageRow = (row: PartnerManageRow) => {
     if (row.kind === "orders") {
       if (partnerUser) {
-        onOpenWorkerApp?.();
+        /** Một nguồn quản lý đơn: tab Activity (`WorkerCastingTabStack`), không nhúng `WorkerApp`. */
+        const tabNav = navigation.getParent();
+        (tabNav as { navigate: (name: string, params?: object) => void } | undefined)?.navigate("Activity");
       } else {
         void requestWorkerMode({ onRegisterPartner });
       }

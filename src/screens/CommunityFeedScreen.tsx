@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { startTransition, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   FlatList,
   Image,
@@ -10,7 +10,6 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -18,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useLocale } from "../contexts/LocaleContext";
 import { communityTopicLabel, feedTabLabel } from "../lib/communityTopics";
+import { ImeSafeTextInput, type ImeSafeTextInputHandle } from "../components/ImeSafeTextInput";
 
 /** Match CustomBottomTabBar floating height + home indicator. */
 const TAB_BAR_CLEARANCE = 92;
@@ -364,11 +364,22 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
 
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
 
-  const [newPostText, setNewPostText] = useState("");
+  const [postComposerSession, setPostComposerSession] = useState(0);
+  const newPostInputRef = useRef<ImeSafeTextInputHandle>(null);
+  const newPostLiveRef = useRef("");
+  const [newPostUiGen, bumpNewPostUi] = useReducer((x: number) => x + 1, 0);
+
   const [newPostTopic, setNewPostTopic] = useState<PostTopic>("Chia sẻ");
 
   const [searchText, setSearchText] = useState("");
-  const [commentText, setCommentText] = useState("");
+  const searchInputRef = useRef<ImeSafeTextInputHandle>(null);
+
+  const [commentComposerSession, setCommentComposerSession] = useState(0);
+  const commentInputRef = useRef<ImeSafeTextInputHandle>(null);
+  const commentLiveRef = useRef("");
+  const [commentUiGen, bumpCommentUi] = useReducer((x: number) => x + 1, 0);
+
+  const [searchSheetSession, setSearchSheetSession] = useState(0);
 
   const skipPersistUserPostsRef = useRef(true);
 
@@ -454,6 +465,13 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
     return prependUserPosts(sortFeedPosts(filtered, sortMode));
   }, [posts, activeTab, searchText, topicPreferenceSet, sortMode]);
 
+  const newPostHasContent = useMemo(() => newPostLiveRef.current.trim().length > 0, [newPostUiGen]);
+
+  const commentHasContent = useMemo(
+    () => commentLiveRef.current.trim().length > 0,
+    [commentUiGen, commentComposerSession],
+  );
+
   const handleToggleLike = (postId: string) => {
     setPosts((current) =>
       current.map((post) => {
@@ -477,11 +495,14 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
 
   const handleOpenComments = (postId: string) => {
     setSelectedPostId(postId);
+    commentLiveRef.current = "";
+    setCommentComposerSession((s) => s + 1);
     setShowComments(true);
   };
 
   const handleAddComment = () => {
-    if (!selectedPostId || !commentText.trim()) return;
+    const trimmed = commentLiveRef.current.trim();
+    if (!selectedPostId || !trimmed) return;
 
     setPosts((current) =>
       current.map((post) => {
@@ -490,7 +511,7 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
         const newComment: CommentItem = {
           id: `${Date.now()}`,
           author: "Bạn",
-          text: commentText.trim(),
+          text: trimmed,
           time: "Vừa xong",
         };
 
@@ -502,11 +523,14 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
       })
     );
 
-    setCommentText("");
+    commentLiveRef.current = "";
+    commentInputRef.current?.setNativeValue("");
+    startTransition(() => bumpCommentUi());
   };
 
   const handleCreatePost = () => {
-    if (!newPostText.trim()) return;
+    const body = newPostLiveRef.current.trim();
+    if (!body) return;
 
     const newPost: CommunityPost = {
       id: `${Date.now()}`,
@@ -518,7 +542,7 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
         avatarIcon: "person",
       },
       createdAt: "Vừa xong",
-      content: newPostText.trim(),
+      content: body,
       topic: newPostTopic,
       liked: false,
       saved: false,
@@ -530,7 +554,10 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
     };
 
     setPosts((current) => [newPost, ...current]);
-    setNewPostText("");
+    newPostLiveRef.current = "";
+    newPostInputRef.current?.setNativeValue("");
+    startTransition(() => bumpNewPostUi());
+    setPostComposerSession((s) => s + 1);
     const topicTab = getTabFromTopic(newPostTopic);
     setNewPostTopic("Chia sẻ");
     setShowCreatePost(false);
@@ -703,7 +730,10 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
           <Text style={styles.screenTitle}>Cộng đồng</Text>
 
           <View style={styles.headerActions}>
-            <TouchableOpacity style={styles.headerIcon} onPress={() => setShowSearch(true)}>
+            <TouchableOpacity style={styles.headerIcon} onPress={() => {
+              setSearchSheetSession((s) => s + 1);
+              setShowSearch(true);
+            }}>
               <Ionicons name="search" size={22} color="#475569" />
             </TouchableOpacity>
 
@@ -784,14 +814,14 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
                 <TouchableOpacity
                   style={[
                     styles.postNowBtn,
-                    !newPostText.trim() && styles.postNowBtnDisabled,
+                    !newPostHasContent && styles.postNowBtnDisabled,
                   ]}
                   onPress={handleCreatePost}
                 >
                   <Text
                     style={[
                       styles.postNowText,
-                      !newPostText.trim() && styles.postNowTextDisabled,
+                      !newPostHasContent && styles.postNowTextDisabled,
                     ]}
                   >
                     Đăng
@@ -812,10 +842,15 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
                   </View>
                 </View>
 
-                <TextInput
+                <ImeSafeTextInput
+                  ref={newPostInputRef}
+                  remountToken={`np-${postComposerSession}`}
+                  initialValue=""
+                  onTyping={(text) => {
+                    newPostLiveRef.current = text;
+                    startTransition(() => bumpNewPostUi());
+                  }}
                   multiline
-                  value={newPostText}
-                  onChangeText={setNewPostText}
                   placeholder="Hôm nay bạn muốn chia sẻ điều gì?"
                   placeholderTextColor="#9CA3AF"
                   style={styles.createInput}
@@ -913,15 +948,24 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
               </ScrollView>
 
               <View style={styles.commentComposer}>
-                <TextInput
-                  value={commentText}
-                  onChangeText={setCommentText}
+                <ImeSafeTextInput
+                  ref={commentInputRef}
+                  remountToken={`c-${selectedPostId ?? "none"}-${commentComposerSession}`}
+                  initialValue=""
+                  onTyping={(text) => {
+                    commentLiveRef.current = text;
+                    startTransition(() => bumpCommentUi());
+                  }}
                   placeholder="Viết bình luận..."
                   placeholderTextColor="#9CA3AF"
                   style={styles.commentInput}
                 />
 
-                <TouchableOpacity style={styles.sendCommentBtn} onPress={handleAddComment}>
+                <TouchableOpacity
+                  style={[styles.sendCommentBtn, !commentHasContent && { opacity: 0.45 }]}
+                  disabled={!commentHasContent}
+                  onPress={handleAddComment}
+                >
                   <Ionicons name="send" size={18} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
@@ -942,9 +986,11 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
 
               <View style={styles.searchInputWrap}>
                 <Ionicons name="search" size={18} color="#94A3B8" />
-                <TextInput
-                  value={searchText}
-                  onChangeText={setSearchText}
+                <ImeSafeTextInput
+                  ref={searchInputRef}
+                  remountToken={`s-${searchSheetSession}`}
+                  initialValue={searchText}
+                  onTyping={setSearchText}
                   placeholder="Tìm bài viết, chủ đề, người dùng..."
                   placeholderTextColor="#9CA3AF"
                   style={styles.searchInput}
@@ -958,7 +1004,10 @@ export default function CommunityFeedScreen({ onboardingTopicPreferences = [] }:
                   <TouchableOpacity
                     key={item}
                     style={styles.searchTag}
-                    onPress={() => setSearchText(item)}
+                    onPress={() => {
+                      setSearchText(item);
+                      searchInputRef.current?.setNativeValue(item);
+                    }}
                   >
                     <Text style={styles.searchTagText}>{item}</Text>
                   </TouchableOpacity>

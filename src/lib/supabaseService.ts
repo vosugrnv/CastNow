@@ -1,14 +1,7 @@
-import {
-  hasWardSelectionsInPrefs,
-  jobMatchesSavedServiceArea,
-  parsePartnerCastingAreaJson,
-  serviceAreaLabelsFromPrefs,
-  type CastingJobAddressSlice,
-  type WorkerServiceAreaPersisted,
-} from "./castingServiceAreaMatch";
+import { serviceAreaLabelsFromPrefs, type WorkerServiceAreaPersisted } from "./castingServiceAreaMatch";
 import { formatErrorMessage } from "./formatErrorMessage";
+import type { AppNativeVersionPolicy } from "./nativeVersionPolicy";
 import { isSupabaseConfigured, supabase } from "./supabase";
-import { vnCitiesEquivalent } from "./vnCityMatch";
 
 export type WalletTransaction = {
   id: string;
@@ -575,139 +568,45 @@ type PushPayload = {
   lng?: number;
 };
 
-function expoPushDataStrings(data?: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!data) return out;
-  for (const [k, v] of Object.entries(data)) {
-    if (typeof v === "string") out[k] = v;
-    else if (v === null || v === undefined) out[k] = "";
-    else out[k] = JSON.stringify(v);
-  }
-  return out;
-}
-
-async function pushExpoTokens(tokens: string[], title: string, body: string, data?: Record<string, unknown>) {
-  if (tokens.length === 0) return;
-  const dataStrings = expoPushDataStrings(data);
-  const messages = tokens.map((token) => ({
-    to: token,
-    sound: "default" as const,
-    title,
-    body,
-    data: dataStrings,
-  }));
-  for (let i = 0; i < messages.length; i += 100) {
-    const chunk = messages.slice(i, i + 100);
-    await fetch("https://exp.host/--/api/v2/push/send", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Accept-encoding": "gzip, deflate",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(chunk),
-    });
-  }
-}
-
+/**
+ * Fan-out + `app_notifications.target_user_id` do trigger sau INSERT `marketplace_job_posts` (044, SECURITY DEFINER).
+ * City chuẩn trên DB: trigger BEFORE 048 (`fn_castnow_derive_marketplace_job_city`) đồng bộ với `deriveMarketplaceJobCity` app.
+ * Webhook INSERT `app_notifications` → Edge `expo-push-notify` (bỏ qua dòng không có target_user_id).
+ */
 export async function notifyNewJobForCity(payload?: PushPayload) {
-  if (!payload?.city) return true;
-  const title = payload.title ?? "Công việc mới gần bạn";
-  const body = payload.body ?? "Có khách hàng vừa đăng việc trong khu vực của bạn.";
-
-  const workersRes = await supabase
-    .from("worker_profiles")
-    .select("user_id,service_areas,partner_casting_area,profiles!inner(id,role,is_active,push_token)")
-    .eq("profiles.role", "worker")
-    .eq("profiles.is_active", true);
-
-  if (workersRes.error) {
-    // fallback: at least keep an in-app city notification record
-    await supabase.from("app_notifications").insert({
-      target_city: payload.city,
-      event_type: "new_job",
-      title,
-      body,
-      payload: payload.jobId ? { jobId: payload.jobId } : {},
-    });
-    return true;
-  }
-
-  const workers = workersRes.data ?? [];
-  const targetUsers: string[] = [];
-  const tokens: string[] = [];
-
-  const blockedWorkers = new Set<string>();
-  if (payload.customerId && isUuid(payload.customerId)) {
-    const bl = await supabase
-      .from("customer_tasker_links")
-      .select("worker_id")
-      .eq("customer_id", payload.customerId)
-      .eq("link_type", "blocked");
-    if (!bl.error) {
-      (bl.data ?? []).forEach((r: { worker_id: string }) => {
-        blockedWorkers.add(r.worker_id);
-      });
-    }
-  }
-
-  const jobCity = String(payload.city);
-  const jobSlice: CastingJobAddressSlice = {
-    city: jobCity,
-    addressDetail: payload.addressDetail,
-    addressDetailEn: payload.addressDetailEn,
-    addressLabel: payload.addressLabel,
-    addressLabelEn: payload.addressLabelEn,
-    lat: typeof payload.lat === "number" ? payload.lat : undefined,
-    lng: typeof payload.lng === "number" ? payload.lng : undefined,
-  };
-
-  workers.forEach((row: any) => {
-    if (blockedWorkers.has(row.user_id)) return;
-    const serviceAreas = Array.isArray(row.service_areas) ? row.service_areas.map((x: unknown) => String(x)) : [];
-    const saved = parsePartnerCastingAreaJson(row.partner_casting_area);
-    let regionOk = false;
-    if (saved && hasWardSelectionsInPrefs(saved)) {
-      regionOk = jobMatchesSavedServiceArea(jobSlice, saved);
-    } else {
-      regionOk = serviceAreas.some((sa: string) => vnCitiesEquivalent(sa, jobCity));
-    }
-    if (!regionOk) return;
-
-    targetUsers.push(row.user_id);
-    const token = row.profiles?.push_token;
-    if (typeof token === "string" && token.trim()) {
-      tokens.push(token);
-    }
-  });
-
-  if (targetUsers.length > 0) {
-    const rows = targetUsers.map((userId) => ({
-      target_user_id: userId,
-      target_city: payload.city,
-      event_type: "new_job",
-      title,
-      body,
-      payload: payload.jobId ? { jobId: payload.jobId } : {},
-    }));
-    await supabase.from("app_notifications").insert(rows);
-  } else {
-    await supabase.from("app_notifications").insert({
-      target_city: payload.city,
-      event_type: "new_job",
-      title,
-      body,
-      payload: payload.jobId ? { jobId: payload.jobId } : {},
-    });
-  }
-
-  const pushData: Record<string, unknown> = { event_type: "new_job" };
-  if (payload.jobId) pushData.jobId = payload.jobId;
-  await pushExpoTokens(tokens, title, body, pushData);
+  void payload;
   return true;
 }
 export async function notifyReviewReminder(_payload?: unknown) {
   return true;
+}
+
+/** Chính sách phiên bản native tối thiểu (bảng app_native_version_policy, id=1). */
+export async function fetchAppNativeVersionPolicy(): Promise<AppNativeVersionPolicy | null> {
+  if (!isSupabaseConfigured) return null;
+  const { data, error } = await supabase
+    .from("app_native_version_policy")
+    .select(
+      "min_semver_android, min_semver_ios, min_android_version_code, min_ios_build_number, android_store_url, ios_store_url",
+    )
+    .eq("id", 1)
+    .maybeSingle();
+  if (error || !data) return null;
+  const row = data as Record<string, unknown>;
+  return {
+    min_semver_android: String(row.min_semver_android ?? "1.0.0"),
+    min_semver_ios: String(row.min_semver_ios ?? "1.0.0"),
+    min_android_version_code:
+      row.min_android_version_code == null || row.min_android_version_code === ""
+        ? null
+        : Number(row.min_android_version_code),
+    min_ios_build_number:
+      row.min_ios_build_number == null || row.min_ios_build_number === ""
+        ? null
+        : Number(row.min_ios_build_number),
+    android_store_url: row.android_store_url != null ? String(row.android_store_url) : null,
+    ios_store_url: row.ios_store_url != null ? String(row.ios_store_url) : null,
+  };
 }
 
 export async function getNotifications(userId: string) {
@@ -719,6 +618,26 @@ export async function getNotifications(userId: string) {
   const { data, error } = await query;
   if (error) throw error;
   return data ?? [];
+}
+
+/** Ghi thông báo in-app + push (webhook) — RLS hiện cho phép anon insert (custom phone auth). */
+export async function insertAppNotification(params: {
+  targetUserId: string;
+  eventType: string;
+  title: string;
+  body: string;
+  payload?: Record<string, unknown>;
+}): Promise<void> {
+  const uid = params.targetUserId.trim();
+  if (!uid) return;
+  const { error } = await supabase.from("app_notifications").insert({
+    target_user_id: uid,
+    event_type: params.eventType,
+    title: params.title,
+    body: params.body,
+    payload: params.payload ?? {},
+  });
+  if (error) throw error;
 }
 
 export async function markNotificationAsRead(id: string) {
@@ -1083,14 +1002,25 @@ export async function getMarketplaceSnapshot(params?: { customerId?: string; wor
   const uniqueProfileIds = [...new Set(profileIdsForAvatars)];
   const avatarByUserId: Record<string, string> = {};
   if (uniqueProfileIds.length > 0) {
-    const { data: profRows, error: profErr } = await supabase
-      .from("profiles")
-      .select("id, avatar_url")
-      .in("id", uniqueProfileIds);
-    if (!profErr && profRows) {
-      for (const row of profRows as { id: string; avatar_url: string | null }[]) {
+    const { data: rpcRows, error: rpcErr } = await supabase.rpc("app_profile_avatars_for_ids", {
+      p_ids: uniqueProfileIds,
+    });
+    if (!rpcErr && Array.isArray(rpcRows)) {
+      for (const row of rpcRows as { id: string; avatar_url: string | null }[]) {
         const url = String(row.avatar_url ?? "").trim();
         if (url) avatarByUserId[String(row.id)] = url;
+      }
+    } else {
+      /** JWT `authenticated`: đọc trực tiếp vẫn được; fallback khi RPC chưa deploy. */
+      const { data: profRows, error: profErr } = await supabase
+        .from("profiles")
+        .select("id, avatar_url")
+        .in("id", uniqueProfileIds);
+      if (!profErr && profRows) {
+        for (const row of profRows as { id: string; avatar_url: string | null }[]) {
+          const url = String(row.avatar_url ?? "").trim();
+          if (url) avatarByUserId[String(row.id)] = url;
+        }
       }
     }
   }

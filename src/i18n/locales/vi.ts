@@ -29,6 +29,13 @@ const viBase = {
   boot: {
     loading: "Đang khởi động CastNow...",
   },
+  forceUpdate: {
+    title: "Cần cập nhật ứng dụng",
+    body: "Phiên bản CastNow trên máy bạn không còn được hỗ trợ. Vui lòng cập nhật từ cửa hàng để tiếp tục.",
+    hint: "Sau khi cập nhật, mở lại CastNow.",
+    ctaPlay: "Mở Google Play",
+    ctaAppStore: "Mở App Store",
+  },
   onboarding: {
     skip: "Bỏ qua",
     next: "Tiếp",
@@ -256,6 +263,19 @@ const viBase = {
     pointsZero: "0 cPoints",
     categories: "Hạng mục",
     viewAll: "Xem tất cả",
+    shiftRegistrationTitle: "Đăng ký ca làm việc",
+    shiftRegistrationSubtitle:
+      "Chọn ngày trong tuần và các ca (sáng, chiều, tối, đêm) để CastNow khớp tin casting với lịch của bạn.",
+    shiftRegistrationCta: "Mở lịch & đăng ký ca",
+    shiftRegistrationOpenLabel: "Chi tiết",
+    shiftPreviewIntro: "Lịch ca trong tuần — chạm khung dưới để chỉnh như trên màn Lịch làm việc.",
+    shiftPreviewEmpty: "Chưa bật ngày nhận việc hoặc chưa chọn ca. Mở lịch để đăng ký.",
+    shiftPreviewTapHint: "Chạm để mở lịch & chỉnh ca",
+    shiftAbbrMorning: "S",
+    shiftAbbrAfternoon: "C",
+    shiftAbbrEvening: "T",
+    shiftAbbrNight: "Đ",
+    shiftFullScheduleLink: "Lịch đầy đủ & đơn sắp tới",
     rewardsSection: "cPoints & quà",
     promoCta: "Đăng ký ngay",
     cPointsBadge: "cPoints",
@@ -275,19 +295,19 @@ const viBase = {
     ],
     rewards: [
       {
-        partner: "Đối tác ẩm thực",
-        title: "Voucher 30.000đ",
-        subtitle: "Ưu đãi đồ uống & đồ ăn",
+        partner: "Nhà mạng & nạp thẻ",
+        title: "Voucher 50.000đ",
+        subtitle: "Ưu đãi nạp thẻ Mobifone, Viettel, Vinaphone…",
+      },
+      {
+        partner: "Highlands Coffee",
+        title: "Giảm 20% đồ uống",
+        subtitle: "Áp dụng toàn bộ thức uống tại cửa hàng",
       },
       {
         partner: "Nhà hàng đối tác",
-        title: "Voucher 25.000đ",
-        subtitle: "Giảm trực tiếp trên hóa đơn",
-      },
-      {
-        partner: "Fast food",
-        title: "Voucher 50.000đ",
-        subtitle: "Combo gia đình cuối tuần",
+        title: "Giảm 20% hóa đơn",
+        subtitle: "Ưu đãi khi dùng bữa tại nhà hàng liên kết",
       },
     ],
     services: {
